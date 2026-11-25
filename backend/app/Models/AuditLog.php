@@ -17,6 +17,7 @@ class AuditLog extends Model
         'user_id',
         'user_name',
         'user_email',
+        'user_role',
         'company_id',
         'branch_id',
         'module',
@@ -29,8 +30,12 @@ class AuditLog extends Model
         'changed_values',
         'ip_address',
         'user_agent',
+        'http_method',
+        'route_path',
         'request_id',
         'reason',
+        'tamper_hash',
+        'is_tampered',
     ];
 
     protected $casts = [
@@ -38,6 +43,7 @@ class AuditLog extends Model
         'changed_values'  => 'array',
         'company_id'      => 'integer',
         'branch_id'       => 'integer',
+        'is_tampered'     => 'boolean',
     ];
 
     public function user(): BelongsTo

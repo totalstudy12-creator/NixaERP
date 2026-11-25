@@ -52,6 +52,8 @@ class PurchaseInvoice extends Model
         'tcs_percent',
 
         'status',
+        'receipt_status',
+        'received_at',
 
         'payment_status',
         'payment_method',
@@ -111,6 +113,14 @@ class PurchaseInvoice extends Model
     {
         return $this->hasMany(
             PurchaseInvoiceItem::class,
+            'purchase_invoice_id'
+        );
+    }
+
+    public function goodsReceipts()
+    {
+        return $this->hasMany(
+            GoodsReceipt::class,
             'purchase_invoice_id'
         );
     }

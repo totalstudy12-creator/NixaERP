@@ -10,6 +10,7 @@ use App\Models\Warehouse;
 use App\Models\ProductWarehouseStock;
 use App\Models\StockMovement;
 use App\Models\ProductPurchasePriceHistory;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
@@ -57,11 +58,22 @@ class ProductController extends Controller
     {
         $perPage = $request->input('per_page', 15);
 
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
+        $query = Product::with(['company', 'branch'])->orderBy('name');
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
+        }
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
+        }
+
         if ($perPage === 'all') {
             try {
-                $products = Product::with(['company', 'branch'])
-                    ->orderBy('name')
-                    ->get();
+                $products = (clone $query)->get();
             } catch (\Exception $e) {
                 $products = Product::orderBy('name')->get();
             }
@@ -75,9 +87,7 @@ class ProductController extends Controller
         }
 
         try {
-            $products = Product::with(['company', 'branch'])
-                ->orderBy('name')
-                ->paginate((int) $perPage);
+            $products = (clone $query)->paginate((int) $perPage);
         } catch (\Exception $e) {
             $products = Product::orderBy('name')->paginate((int) $perPage);
         }
@@ -570,6 +580,7 @@ class ProductController extends Controller
      */
     public function show(Product $product)
     {
+        TenantContext::authorize($product);
         $product->load(['company', 'branch']);
         if (!$this->canViewPurchasePrice(request())) {
             $product->makeHidden('purchase_price');
@@ -584,6 +595,7 @@ class ProductController extends Controller
      */
     public function update(Request $request, Product $product)
     {
+        TenantContext::authorize($product);
         $data = $request->validate([
             'company_id'     => 'required|exists:companies,id',
             'branch_id'      => 'nullable|exists:branches,id',
@@ -635,6 +647,7 @@ class ProductController extends Controller
      */
     public function destroy(Product $product)
     {
+        TenantContext::authorize($product);
         $product->delete();
         return response()->noContent();
     }
@@ -643,6 +656,7 @@ class ProductController extends Controller
 
     public function inventorySummary(Product $product)
     {
+        TenantContext::authorize($product);
         $totalStock     = $product->warehouseStocks()->sum('quantity');
         $reservedStock  = $product->warehouseStocks()->sum('reserved_quantity');
         $availableStock = $product->warehouseStocks()->sum('available_quantity');

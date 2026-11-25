@@ -7,6 +7,7 @@ use App\Http\Requests\StoreIncomeExpenseRequest;
 use App\Http\Requests\UpdateIncomeExpenseRequest;
 use App\Models\Company;
 use App\Models\FinancialEntry;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -17,12 +18,17 @@ class IncomeExpenseController extends Controller
     {
         $query = FinancialEntry::query()->with(['company:id,name', 'branch:id,name']);
 
-        if ($request->filled('company_id')) {
-            $query->where('company_id', (int) $request->company_id);
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->company_id : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->branch_id : null
+        );
+
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
         }
 
-        if ($request->filled('branch_id')) {
-            $query->where('branch_id', (int) $request->branch_id);
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
         }
 
         if ($request->filled('direction')) {
@@ -77,6 +83,7 @@ class IncomeExpenseController extends Controller
 
     public function show(FinancialEntry $financialEntry)
     {
+        TenantContext::authorize($financialEntry);
         return response()->json(['data' => $financialEntry->load(['company:id,name', 'branch:id,name'])]);
     }
 
@@ -102,6 +109,7 @@ class IncomeExpenseController extends Controller
 
     public function update(UpdateIncomeExpenseRequest $request, FinancialEntry $financialEntry)
     {
+        TenantContext::authorize($financialEntry);
         $data = $request->validated();
 
         if (! empty($data['branch_id']) && Company::whereKey($data['company_id'] ?? $financialEntry->company_id)->whereHas('branches', fn ($query) => $query->whereKey($data['branch_id']))->doesntExist()) {
@@ -124,6 +132,7 @@ class IncomeExpenseController extends Controller
 
     public function destroy(FinancialEntry $financialEntry)
     {
+        TenantContext::authorize($financialEntry);
         $financialEntry->delete();
 
         return response()->noContent();
@@ -133,9 +142,14 @@ class IncomeExpenseController extends Controller
     {
         $from = $request->input('from', now()->startOfMonth()->toDateString());
         $to = $request->input('to', now()->endOfMonth()->toDateString());
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->company_id : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->branch_id : null
+        );
+
         $query = FinancialEntry::query()
-            ->when($request->filled('company_id'), fn ($q) => $q->where('company_id', (int) $request->company_id))
-            ->when($request->filled('branch_id'), fn ($q) => $q->where('branch_id', (int) $request->branch_id))
+            ->when($scopedCompanyId !== null, fn ($q) => $q->where('company_id', $scopedCompanyId))
+            ->when($scopedBranchId !== null, fn ($q) => $q->where('branch_id', $scopedBranchId))
             ->whereBetween('entry_date', [$from, $to]);
 
         $income = (clone $query)->where('direction', 'income');

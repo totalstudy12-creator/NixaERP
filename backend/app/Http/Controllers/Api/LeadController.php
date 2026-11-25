@@ -7,6 +7,7 @@ use App\Models\Contact;
 use App\Models\Customer;
 use App\Models\Lead;
 use App\Models\LeadActivity;
+use App\Services\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -44,11 +45,15 @@ class LeadController extends Controller
         if ($assignedTo = $request->input('assigned_to')) {
             $query->where('assigned_to', $assignedTo);
         }
-        if ($companyId = $request->input('company_id')) {
-            $query->where('company_id', $companyId);
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
         }
-        if ($branchId = $request->input('branch_id')) {
-            $query->where('branch_id', $branchId);
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
         }
 
         $sortBy = $request->input('sort_by', 'created_at');
@@ -188,6 +193,7 @@ class LeadController extends Controller
                 'message' => "Lead #{$id} not found",
             ], 404);
         }
+        TenantContext::authorize($lead);
 
         return response()->json([
             'success' => true,
@@ -207,6 +213,7 @@ class LeadController extends Controller
                 'message' => "Lead #{$id} not found",
             ], 404);
         }
+        TenantContext::authorize($lead);
 
         $validated = $request->validate([
             'name'           => 'required|string|max:255',
@@ -344,6 +351,7 @@ class LeadController extends Controller
                 'message' => "Lead #{$id} not found",
             ], 404);
         }
+        TenantContext::authorize($lead);
 
         $validated = $request->validate([
             'create_customer' => 'nullable|boolean',
@@ -455,6 +463,7 @@ class LeadController extends Controller
                 'message' => "Lead #{$id} not found",
             ], 404);
         }
+        TenantContext::authorize($lead);
         $lead->delete();
 
         return response()->json([

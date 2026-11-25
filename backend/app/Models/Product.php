@@ -6,6 +6,24 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
+/**
+ * @property int $id
+ * @property int|null $company_id
+ * @property int|null $branch_id
+ * @property string $name
+ * @property string|null $sku
+ * @property string|null $barcode
+ * @property string|null $qr_code
+ * @property string|null $brand
+ * @property string|null $unit
+ * @property float|string|null $purchase_price
+ * @property float|string|null $sale_price
+ * @property float|string|null $tax_rate
+ * @property float|string|null $stock_quantity
+ * @property float|string|null $reorder_level
+ * @property string|null $description
+ * @property bool|null $active
+ */
 class Product extends Model
 {
     use HasFactory, SoftDeletes;

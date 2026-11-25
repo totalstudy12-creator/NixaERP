@@ -35,6 +35,7 @@ use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OfflineSyncController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PayrollController;
+use App\Http\Controllers\Api\PasswordManagementController;
 use App\Http\Controllers\Api\PaymentController;
 use App\Http\Controllers\Api\ProductController;
 use App\Http\Controllers\Api\PurchaseInvoiceController;
@@ -44,6 +45,7 @@ use App\Http\Controllers\Api\SalesReturnController;
 use App\Http\Controllers\Api\SettingsController;
 use App\Http\Controllers\Api\SocialAuthController;
 use App\Http\Controllers\Api\SupplierController;
+use App\Http\Controllers\Api\SystemMonitoringController;
 use App\Http\Controllers\Api\TwoFactorController;
 use App\Http\Controllers\Api\UploadController;
 use App\Http\Controllers\Api\UserAccessController;
@@ -82,14 +84,13 @@ Route::get('public/invoices/{token}', [PublicInvoiceController::class, 'getMetad
 Route::post('public/invoices/{token}/verify', [PublicInvoiceController::class, 'verify']);
 
 /* ============================= HEALTH (public) ========================== */
-Route::get('status', fn () => response()->json([
-    'status'  => 'ok',
-    'service' => 'Business OS API',
-]));
+Route::get('status', [HealthController::class, 'status']);
 
 /* ========================== AUTH — public =============================== */
 Route::prefix('auth')->group(function () {
-    Route::post('login',      [AuthController::class, 'login'])->middleware('throttle:login');
+    Route::post('login',           [AuthController::class, 'login'])->middleware('throttle:login');
+    Route::post('forgot-password', [PasswordManagementController::class, 'forgotPassword'])->middleware('throttle:6,1');
+    Route::post('reset-password',  [PasswordManagementController::class, 'resetPassword'])->middleware('throttle:6,1');
     Route::post('2fa/verify', [TwoFactorController::class, 'verify'])->middleware('throttle:2fa-verify');
 
     Route::middleware('auth:sanctum')->group(function () {
@@ -102,7 +103,7 @@ Route::prefix('auth')->group(function () {
         Route::get('sessions',                   [AuthController::class, 'sessions']);
         Route::delete('sessions/{id}',           [AuthController::class, 'terminateSession']);
         Route::post('sessions/terminate-others', [AuthController::class, 'terminateOtherSessions']);
-        Route::post('change-password',           [AuthController::class, 'changePassword']);
+        Route::post('change-password',           [PasswordManagementController::class, 'changePassword']);
 
         Route::prefix('2fa')->group(function () {
             Route::get('status',                 [TwoFactorController::class, 'status']);
@@ -146,7 +147,7 @@ Route::post('v1/apps/{identifier}/login',       [ConnectedAppController::class, 
 Route::middleware('auth:sanctum')->group(function () {
 
     /* ----------------------------- Audit Logs -------------------------- */
-    Route::get('audit-logs/export', [AuditLogController::class, 'exportCsv'])->middleware('permission:view settings,view users');
+    Route::get('audit-logs/export', [AuditLogController::class, 'exportCsv'])->middleware('permission:system.audit.export,audit.export,audit_logs.export,view settings,view users');
     Route::get('audit-logs',        [AuditLogController::class, 'index']);
     Route::get('audit-logs/{id}',   [AuditLogController::class, 'show'])->middleware('permission:view settings,view users');
     Route::post('audit-logs',       [AuditLogController::class, 'store'])->middleware('throttle:120,1');
@@ -185,8 +186,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('profit',                   [DashboardController::class, 'profit'])->middleware('permission:view dashboard profit');
         Route::get('profit-summary',           [DashboardController::class, 'profitSummary'])->middleware('permission:view dashboard profit');
         Route::get('low-stock',                [DashboardController::class, 'lowStockProducts'])->middleware('permission:view dashboard low stock');
-        Route::get('top-customers',            [DashboardController::class, 'topCustomers'])->middleware('permission:view dashboard top customers');
-        Route::get('top-vendors',              [DashboardController::class, 'topVendors'])->middleware('permission:view dashboard top vendors');
+        Route::get('top-customers',            [DashboardController::class, 'topCustomers'])->middleware('permission:view dashboard top customers,view dashboard analytics,customers.view');
+        Route::get('top-vendors',              [DashboardController::class, 'topVendors'])->middleware('permission:view dashboard top vendors,view dashboard analytics,suppliers.view');
         Route::get('purchase-due',             [DashboardController::class, 'purchaseDueInvoices'])->middleware('permission:view dashboard purchase due');
         Route::get('login-activity',           [DashboardController::class, 'loginActivity'])->middleware('permission:view dashboard login activity');
     });
@@ -243,10 +244,14 @@ Route::middleware('auth:sanctum')->group(function () {
 
     /* ------------------ Alternative dashboard endpoints ---------------- */
     Route::get('products/low-stock',   [DashboardController::class, 'lowStockProducts'])->middleware('permission:view low stock products');
-    Route::get('customers/top',        [DashboardController::class, 'topCustomers'])->middleware('permission:view customers top');
-    Route::get('vendors/top',          [DashboardController::class, 'topVendors'])->middleware('permission:view vendors top');
+    Route::get('customers/top',        [DashboardController::class, 'topCustomers'])->middleware('permission:view customers top,view dashboard top customers,view dashboard analytics,customers.view');
+    Route::get('vendors/top',          [DashboardController::class, 'topVendors'])->middleware('permission:view vendors top,view dashboard top vendors,view dashboard analytics,suppliers.view');
     Route::get('purchases/due',        [DashboardController::class, 'purchaseDueInvoices'])->middleware('permission:view purchases due');
     Route::get('admin/login-activity', [DashboardController::class, 'loginActivity'])->middleware('permission:view admin login activity');
+    Route::get('financial-years',      [\App\Http\Controllers\Api\FinancialYearController::class, 'index']);
+    Route::get('locations/states',    [\App\Http\Controllers\Api\LocationController::class, 'states']);
+    Route::get('locations/districts', [\App\Http\Controllers\Api\LocationController::class, 'districts']);
+    Route::get('locations/all',       [\App\Http\Controllers\Api\LocationController::class, 'all']);
 
     /* --------------------- Customer custom routes ---------------------- */
     Route::get('customers/template',                  [CustomerController::class, 'template'])
@@ -288,6 +293,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('users/{userId}/reset-lockout',   [UserAccessController::class, 'resetLockout'])->middleware('permission:view users');
     Route::post('users/{userId}/force-logout',    [UserAccessController::class, 'forceLogoutUser'])->middleware('permission:view users');
     Route::get('users/{userId}/security-overview',[UserAccessController::class, 'userSecurityOverview'])->middleware('permission:view users');
+    Route::post('users/{userId}/admin-reset-password',   [PasswordManagementController::class, 'adminResetPassword'])->whereNumber('userId')->middleware('permission:users.password.reset');
+    Route::post('users/{userId}/force-password-change',   [PasswordManagementController::class, 'forcePasswordChange'])->whereNumber('userId')->middleware('permission:users.password.manage');
+    Route::get('users/{userId}/password-audit',           [PasswordManagementController::class, 'passwordAuditHistory'])->whereNumber('userId')->middleware('permission:users.password.audit');
 
     /* ====================== Core Business Resources ==================== */
     /* Each resource is written as explicit per-method routes because
@@ -495,6 +503,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::match(['put', 'patch'], '/{purchase_invoice}', [PurchaseInvoiceController::class, 'update'])->middleware('permission:edit purchase invoices');
         Route::delete('/{purchase_invoice}',  [PurchaseInvoiceController::class, 'destroy'])->middleware('permission:delete purchase invoices');
         Route::post('/{purchase_invoice}/payments', [PurchaseInvoiceController::class, 'addPayment'])->middleware('permission:add purchase invoice payment');
+        Route::patch('/{purchase_invoice}/status', [PurchaseInvoiceController::class, 'updateStatus'])->middleware('permission:edit purchase invoices');
+        Route::get('/{purchase_invoice}/goods-receipts', [PurchaseInvoiceController::class, 'goodsReceipts'])->middleware('permission:view purchase invoices');
+        Route::post('/{purchase_invoice}/goods-receipts', [PurchaseInvoiceController::class, 'storeGoodsReceipt'])->middleware('permission:edit purchase invoices');
+        Route::post('/{purchase_invoice}/duplicate', [PurchaseInvoiceController::class, 'duplicate'])->middleware('permission:create purchase invoices');
     });
 
     /* ---------------------------- Employees ---------------------------- */
@@ -805,6 +817,20 @@ Route::middleware('auth:sanctum')->group(function () {
     /* ---------------------- Admin Control Center ----------------------- */
     Route::get('admin/system-overview', [AdminControlCenterController::class, 'overview'])->middleware('permission:view settings');
 
+    /* ------------------------- System Monitoring & Audit ------------------------ */
+    Route::prefix('system/monitoring')->middleware('permission:system.monitoring.view,system.audit.view,system.monitoring.manage')->group(function () {
+        Route::get('overview',                  [SystemMonitoringController::class, 'overview']);
+        Route::get('api-requests',              [SystemMonitoringController::class, 'apiRequests']);
+        Route::get('errors',                    [SystemMonitoringController::class, 'errors']);
+        Route::get('errors/{id}',               [SystemMonitoringController::class, 'errorDetail'])->whereNumber('id');
+        Route::post('errors/{id}/status',       [SystemMonitoringController::class, 'updateErrorStatus'])->whereNumber('id')->middleware('permission:system.monitoring.manage');
+        Route::get('security-events',           [SystemMonitoringController::class, 'securityEvents']);
+        Route::get('health',                    [SystemMonitoringController::class, 'health']);
+        Route::post('health/recheck',           [SystemMonitoringController::class, 'health'])->middleware('permission:system.monitoring.manage');
+        Route::post('audit/verify-integrity',   [SystemMonitoringController::class, 'verifyAuditIntegrity'])->middleware('permission:system.audit.view');
+        Route::post('retention/prune',          [SystemMonitoringController::class, 'pruneTelemetry'])->middleware('permission:system.monitoring.manage');
+    });
+
     /* ------------------------- Health / Backups ------------------------ */
     Route::get('health/cron',               [HealthController::class, 'cron'])->middleware('permission:view health cron,view settings');
     Route::get('health/backups',            [BackupController::class, 'index'])->middleware('permission:view backups');
@@ -996,6 +1022,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('orders/{order}',            [DeliveryController::class, 'showOrder'])->middleware('permission:delivery.orders.view');
         Route::put('orders/{order}',            [DeliveryController::class, 'updateOrder'])->middleware('permission:delivery.orders.update');
         Route::post('orders/{order}/schedule',  [DeliveryController::class, 'scheduleOrder'])->middleware('permission:delivery.orders.schedule');
+        Route::post('orders/{order}/reschedule', [DeliveryController::class, 'rescheduleOrder'])->middleware('permission:delivery.orders.reschedule,delivery.orders.schedule');
         Route::post('orders/{order}/cancel',    [DeliveryController::class, 'cancelOrder'])->middleware('permission:delivery.orders.cancel');
         Route::post('orders/{order}/confirm',   [DeliveryController::class, 'confirmOrder'])->middleware('permission:delivery.orders.confirm');
 
@@ -1017,6 +1044,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('trips/{trip}/confirm-loading', [DeliveryController::class, 'confirmLoading'])->middleware('permission:delivery.loading.confirm');
         Route::post('trips/{trip}/dispatch',    [DeliveryController::class, 'dispatchTrip'])->middleware('permission:delivery.trips.dispatch');
         Route::post('trips/{trip}/close',       [DeliveryController::class, 'closeTrip'])->middleware('permission:delivery.trips.close');
+        Route::post('trips/{trip}/cancel',      [DeliveryController::class, 'cancelTrip'])->middleware('permission:delivery.trips.cancel,delivery.trips.create');
+        Route::post('trips/{trip}/reschedule',  [DeliveryController::class, 'rescheduleTrip'])->middleware('permission:delivery.trips.update,delivery.trips.create');
+        Route::post('trips/{trip}/add-stop',    [DeliveryController::class, 'addStop'])->middleware('permission:delivery.routes.manage,delivery.trips.create');
+        Route::delete('trips/{trip}/stops/{stop}', [DeliveryController::class, 'removeStop'])->middleware('permission:delivery.routes.manage,delivery.trips.create');
+        Route::get('trips/{trip}/manifest',     [DeliveryController::class, 'tripManifest'])->middleware('permission:delivery.trips.view');
 
         // Godown Loading Items
         Route::put('loading-items/{loadingItem}', [DeliveryController::class, 'updateLoadingItem'])->middleware('permission:delivery.loading.manage');

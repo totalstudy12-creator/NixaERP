@@ -4,12 +4,26 @@ namespace App\Providers;
 
 use App\Models\Customer;
 use App\Models\FinancialEntry;
+use App\Models\GoodsReceipt;
 use App\Models\Invoice;
 use App\Models\Payment;
+use App\Models\Product;
 use App\Models\PurchaseInvoice;
+use App\Models\Quotation;
+use App\Models\Role;
+use App\Models\Supplier;
+use App\Models\User;
+use App\Observers\AuditModelObserver;
+use App\Services\AuditLogger;
+use Illuminate\Auth\Events\Failed as AuthFailed;
+use Illuminate\Auth\Events\Lockout as AuthLockout;
+use Illuminate\Auth\Events\Login as AuthLogin;
+use Illuminate\Auth\Events\Logout as AuthLogout;
+use Illuminate\Auth\Events\PasswordReset as AuthPasswordReset;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -32,27 +46,15 @@ class AppServiceProvider extends ServiceProvider
         $this->registerRateLimiters();
         $this->registerSchedules();
         $this->registerNotificationEvents();
+        $this->registerAuditObservers();
+        $this->registerAuthAuditListeners();
     }
 
     /**
      * Rate limiters used by routes/api.php.
-     *
-     *  - login          → POST /auth/login, POST /login
-     *  - 2fa-verify     → POST /auth/2fa/verify
-     *  - 2fa-sensitive  → POST /auth/2fa/{enable,confirm,disable,recovery-codes}
      */
     private function registerRateLimiters(): void
     {
-        /*
-         * Password login.
-         *
-         * Two layered limits:
-         *   1. Per-email+IP   → blocks credential stuffing on one account.
-         *   2. Per-IP          → blocks a single host spraying many accounts.
-         *
-         * Keys are normalized (lowercased email) so "Foo@x.com" and "foo@x.com"
-         * share the same bucket and cannot bypass the limit by changing case.
-         */
         RateLimiter::for('login', function (Request $request) {
             $email = Str::lower((string) $request->input('email'));
 
@@ -62,13 +64,6 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
-        /*
-         * TOTP / recovery-code verification (second login step).
-         *
-         * Per-IP limit blocks distributed guessing against the challenge
-         * endpoint; per-challenge limit blocks guessing on a single issued
-         * challenge token.
-         */
         RateLimiter::for('2fa-verify', function (Request $request) {
             return [
                 Limit::perMinute(10)->by($request->ip()),
@@ -76,13 +71,6 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
-        /*
-         * Authenticated, high-risk 2FA mutations
-         * (enable / confirm / disable / regenerate recovery codes).
-         *
-         * These already require a valid Sanctum token and password
-         * re-confirmation, so a modest per-user limit is sufficient.
-         */
         RateLimiter::for('2fa-sensitive', function (Request $request) {
             $key = $request->user()?->getAuthIdentifier() ?? $request->ip();
 
@@ -126,6 +114,13 @@ class AppServiceProvider extends ServiceProvider
             ->dailyAt('09:00')
             ->name('notify-overdue-invoices')
             ->withoutOverlapping();
+
+        // Record scheduler heartbeat for system monitoring health checks
+        $schedule
+            ->call(fn () => \Illuminate\Support\Facades\Cache::put('scheduler_last_heartbeat', now()->toIso8601String(), 120))
+            ->everyMinute()
+            ->name('record-scheduler-heartbeat')
+            ->withoutOverlapping();
     }
 
     private function registerNotificationEvents(): void
@@ -158,6 +153,88 @@ class AppServiceProvider extends ServiceProvider
                 default => null,
             };
             if ($event) app(\App\Services\NotificationAutomationService::class)->queueModelEvent($event, $entry);
+        });
+    }
+
+    /**
+     * Register audit logging observer on core ERP domain models.
+     */
+    private function registerAuditObservers(): void
+    {
+        Invoice::observe(AuditModelObserver::class);
+        PurchaseInvoice::observe(AuditModelObserver::class);
+        GoodsReceipt::observe(AuditModelObserver::class);
+        Product::observe(AuditModelObserver::class);
+        Customer::observe(AuditModelObserver::class);
+        Supplier::observe(AuditModelObserver::class);
+        Payment::observe(AuditModelObserver::class);
+        Quotation::observe(AuditModelObserver::class);
+    }
+
+    /**
+     * Register authentication event listeners for security audit tracking.
+     */
+    private function registerAuthAuditListeners(): void
+    {
+        Event::listen(AuthLogin::class, function (AuthLogin $event) {
+            AuditLogger::log(
+                module: 'security',
+                action: 'auth.login_success',
+                status: 'success',
+                message: "User {$event->user->email} logged in successfully",
+                resourceType: 'User',
+                resourceId: $event->user->id,
+                actor: $event->user
+            );
+        });
+
+        Event::listen(AuthFailed::class, function (AuthFailed $event) {
+            $email = $event->credentials['email'] ?? 'unknown';
+            AuditLogger::log(
+                module: 'security',
+                action: 'auth.login_failed',
+                status: 'failed',
+                message: "Failed login attempt for account: {$email}",
+                resourceType: 'User',
+                resourceId: $event->user?->id,
+                actor: $event->user
+            );
+        });
+
+        Event::listen(AuthLogout::class, function (AuthLogout $event) {
+            if ($event->user) {
+                AuditLogger::log(
+                    module: 'security',
+                    action: 'auth.logout',
+                    status: 'success',
+                    message: "User {$event->user->email} logged out",
+                    resourceType: 'User',
+                    resourceId: $event->user->id,
+                    actor: $event->user
+                );
+            }
+        });
+
+        Event::listen(AuthPasswordReset::class, function (AuthPasswordReset $event) {
+            AuditLogger::log(
+                module: 'security',
+                action: 'auth.password_reset',
+                status: 'success',
+                message: "Password reset completed for account {$event->user->email}",
+                resourceType: 'User',
+                resourceId: $event->user->id,
+                actor: $event->user
+            );
+        });
+
+        Event::listen(AuthLockout::class, function (AuthLockout $event) {
+            AuditLogger::log(
+                module: 'security',
+                action: 'auth.account_lockout',
+                status: 'warning',
+                message: 'Account lockout triggered due to excessive failed attempts',
+                resourceType: 'User'
+            );
         });
     }
 }

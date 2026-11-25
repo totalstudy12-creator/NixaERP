@@ -16,6 +16,7 @@ class PurchaseInvoiceItem extends Model
 
         'quantity',
         'free_quantity',
+        'received_quantity',
 
         'purchase_price',
 
@@ -43,6 +44,7 @@ class PurchaseInvoiceItem extends Model
 
         'quantity' => 'decimal:3',
         'free_quantity' => 'decimal:3',
+        'received_quantity' => 'decimal:3',
 
         'purchase_price' => 'decimal:2',
 
@@ -82,6 +84,14 @@ class PurchaseInvoiceItem extends Model
         return $this->belongsTo(
             Product::class,
             'product_id'
+        );
+    }
+
+    public function goodsReceiptItems()
+    {
+        return $this->hasMany(
+            GoodsReceiptItem::class,
+            'purchase_invoice_item_id'
         );
     }
 }

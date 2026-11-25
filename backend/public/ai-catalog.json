@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agenticresourcediscovery.org/spec/v1/schema.json",
+  "name": "NixaERP Business OS",
+  "version": "1.2.3",
+  "description": "Enterprise Resource Planning and Business OS API catalog for AI agents.",
+  "homepage": "/",
+  "capabilities": [
+    {
+      "name": "sales",
+      "description": "Sales orders and invoices management",
+      "url": "/api/invoices"
+    },
+    {
+      "name": "inventory",
+      "description": "Warehouse stock and product catalog",
+      "url": "/api/products"
+    },
+    {
+      "name": "finance",
+      "description": "Bank reconciliation and payment transactions",
+      "url": "/api/payments"
+    }
+  ]
+}

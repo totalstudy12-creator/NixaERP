@@ -405,4 +405,176 @@ class DashboardAnalyticsApiTest extends TestCase
             ->assertJsonPath('success', true);
         $this->assertSame('VIP Customer', $res2->json('data.0.customer'));
     }
+
+    public function test_top_customers_dashboard_endpoint_ranks_correctly_and_excludes_invalid_statuses(): void
+    {
+        $user = User::factory()->create();
+
+        $company = Company::create([
+            'name' => 'Top Customer Test Co',
+            'code' => 'TCTC-01',
+            'email' => 'tctc@example.com',
+            'active' => true,
+        ]);
+
+        $alpha = Customer::create([
+            'company_id' => $company->id,
+            'name' => 'Alpha Industrial',
+            'type' => 'distributor',
+            'email' => 'alpha@industrial.com',
+            'contact_no' => '9876543210',
+            'status' => 'active',
+        ]);
+
+        $beta = Customer::create([
+            'company_id' => $company->id,
+            'name' => 'Beta Retail',
+            'type' => 'dealer',
+            'email' => 'beta@retail.com',
+            'contact_no' => '9876543211',
+            'status' => 'active',
+        ]);
+
+        $walkIn = Customer::create([
+            'company_id' => $company->id,
+            'name' => 'Walk-in Retail',
+            'type' => 'retail',
+            'email' => 'walkin@example.com',
+            'contact_no' => '9876543212',
+            'status' => 'active',
+        ]);
+
+        // Valid invoices for Alpha (Total: 10,000, Paid: 8,000, Unpaid: 2,000)
+        Invoice::create([
+            'company_id' => $company->id,
+            'customer_id' => $alpha->id,
+            'invoice_no' => 'INV-ALP-001',
+            'total_amount' => 10000.00,
+            'paid_amount' => 8000.00,
+            'tax_amount' => 0,
+            'status' => 'partial',
+            'invoice_date' => now()->toDateString(),
+            'due_date' => now()->addDays(7),
+        ]);
+
+        // Valid invoice for Beta (Total: 5,000)
+        Invoice::create([
+            'company_id' => $company->id,
+            'customer_id' => $beta->id,
+            'invoice_no' => 'INV-BET-001',
+            'total_amount' => 5000.00,
+            'paid_amount' => 1000.00,
+            'tax_amount' => 0,
+            'status' => 'sent',
+            'invoice_date' => now()->toDateString(),
+            'due_date' => now()->addDays(14),
+        ]);
+
+        // Valid Walk-in Customer invoice (Total: 2,500)
+        Invoice::create([
+            'company_id' => $company->id,
+            'customer_id' => $walkIn->id,
+            'customer_name' => 'Walk-in Retail',
+            'invoice_no' => 'INV-WALK-001',
+            'total_amount' => 2500.00,
+            'paid_amount' => 2500.00,
+            'tax_amount' => 0,
+            'status' => 'paid',
+            'invoice_date' => now()->toDateString(),
+            'due_date' => now(),
+        ]);
+
+        // Customer Gamma with full 'paid' invoice but paid_amount is 0 in DB
+        $gamma = Customer::create([
+            'company_id' => $company->id,
+            'name' => 'Gamma Cash Settled',
+            'type' => 'retail',
+            'status' => 'active',
+        ]);
+
+        Invoice::create([
+            'company_id' => $company->id,
+            'customer_id' => $gamma->id,
+            'invoice_no' => 'INV-GAM-001',
+            'total_amount' => 30000.00,
+            'paid_amount' => 0.00,
+            'tax_amount' => 0,
+            'status' => 'paid',
+            'invoice_date' => now()->toDateString(),
+        ]);
+
+        // Inactive/Invalid invoices that MUST be excluded
+        Invoice::create([
+            'company_id' => $company->id,
+            'customer_id' => $beta->id,
+            'invoice_no' => 'INV-VOID-001',
+            'total_amount' => 99999.00,
+            'status' => 'void',
+            'invoice_date' => now()->toDateString(),
+        ]);
+
+        Invoice::create([
+            'company_id' => $company->id,
+            'customer_id' => $beta->id,
+            'invoice_no' => 'INV-CANC-001',
+            'total_amount' => 88888.00,
+            'status' => 'cancelled',
+            'invoice_date' => now()->toDateString(),
+        ]);
+
+        Invoice::create([
+            'company_id' => $company->id,
+            'customer_id' => $alpha->id,
+            'invoice_no' => 'INV-DRAFT-001',
+            'total_amount' => 77777.00,
+            'status' => 'draft',
+            'invoice_date' => now()->toDateString(),
+        ]);
+
+        $this->actingAsWithPermissions($user, ['view dashboard top customers']);
+
+        // Test primary endpoint
+        $res = $this->getJson('/api/dashboard/top-customers?company_id=' . $company->id . '&limit=5');
+        $res->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonCount(4, 'data');
+
+        $data = $res->json('data');
+
+        // Check Rank 1 (Gamma Cash Settled) - Has status=paid, so outstanding MUST be 0 even if paid_amount was 0 in DB
+        $this->assertSame(1, $data[0]['rank']);
+        $this->assertSame($gamma->id, $data[0]['id']);
+        $this->assertSame('Gamma Cash Settled', $data[0]['name']);
+        $this->assertSame(30000.0, (float) $data[0]['amount']);
+        $this->assertSame(0.0, (float) $data[0]['outstanding']);
+
+        // Check Rank 2 (Alpha Industrial)
+        $this->assertSame(2, $data[1]['rank']);
+        $this->assertSame($alpha->id, $data[1]['id']);
+        $this->assertSame('Alpha Industrial', $data[1]['name']);
+        $this->assertSame('distributor', $data[1]['type']);
+        $this->assertSame(1, $data[1]['invoice_count']);
+        $this->assertSame(10000.0, (float) $data[1]['amount']);
+        $this->assertSame(2000.0, (float) $data[1]['outstanding']);
+
+        // Check Rank 3 (Beta Retail)
+        $this->assertSame(3, $data[2]['rank']);
+        $this->assertSame($beta->id, $data[2]['id']);
+        $this->assertSame('Beta Retail', $data[2]['name']);
+        $this->assertSame(5000.0, (float) $data[2]['amount']);
+        $this->assertSame(4000.0, (float) $data[2]['outstanding']);
+
+        // Check Rank 4 (Walk-in Retail)
+        $this->assertSame(4, $data[3]['rank']);
+        $this->assertSame($walkIn->id, $data[3]['id']);
+        $this->assertSame('Walk-in Retail', $data[3]['name']);
+        $this->assertSame(2500.0, (float) $data[3]['amount']);
+        $this->assertSame(0.0, (float) $data[3]['outstanding']);
+
+        // Test alternative endpoint /customers/top
+        $resAlt = $this->getJson('/api/customers/top?company_id=' . $company->id . '&limit=5');
+        $resAlt->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonCount(4, 'data');
+    }
 }

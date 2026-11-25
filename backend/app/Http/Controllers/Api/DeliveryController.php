@@ -15,6 +15,7 @@ use App\Models\DeliveryVehicle;
 use App\Models\Invoice;
 use App\Services\DeliveryCostService;
 use App\Services\DeliveryService;
+use App\Services\TenantContext;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\JsonResponse;
@@ -40,8 +41,10 @@ class DeliveryController extends Controller
     public function dashboard(Request $request): JsonResponse
     {
         $today = now()->toDateString();
-        $companyId = $request->input('company_id');
-        $branchId = $request->input('branch_id');
+        [$companyId, $branchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
 
         $orderQuery = DeliveryOrder::query();
         $tripQuery = DeliveryTrip::query();
@@ -127,6 +130,11 @@ class DeliveryController extends Controller
      */
     public function orders(Request $request): JsonResponse
     {
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
         $query = DeliveryOrder::with([
             'customer:id,name,phone,email',
             'invoice:id,invoice_no,total_amount,status,due_date',
@@ -232,6 +240,7 @@ class DeliveryController extends Controller
      */
     public function showOrder(DeliveryOrder $order): JsonResponse
     {
+        TenantContext::authorize($order);
         $order->load([
             'customer',
             'invoice.items',
@@ -254,6 +263,7 @@ class DeliveryController extends Controller
      */
     public function updateOrder(Request $request, DeliveryOrder $order): JsonResponse
     {
+        TenantContext::authorize($order);
         $validated = $request->validate([
             'delivery_area_id' => 'nullable|exists:delivery_areas,id',
             'delivery_type' => 'nullable|string',
@@ -284,6 +294,7 @@ class DeliveryController extends Controller
      */
     public function scheduleOrder(Request $request, DeliveryOrder $order): JsonResponse
     {
+        TenantContext::authorize($order);
         $validated = $request->validate([
             'expected_delivery_date' => 'required|date',
             'expected_delivery_time' => 'nullable|string|max:50',
@@ -308,10 +319,41 @@ class DeliveryController extends Controller
     }
 
     /**
+     * Reschedule delivery date/time and reason.
+     */
+    public function rescheduleOrder(Request $request, DeliveryOrder $order): JsonResponse
+    {
+        TenantContext::authorize($order);
+        $validated = $request->validate([
+            'expected_delivery_date' => 'required|date',
+            'expected_delivery_time' => 'nullable|string|max:50',
+            'priority' => 'nullable|string|in:normal,high,urgent',
+            'delivery_instructions' => 'nullable|string',
+            'reason' => 'nullable|string|max:255',
+            'remarks' => 'nullable|string|max:255',
+        ]);
+
+        try {
+            $updated = $this->deliveryService->rescheduleDelivery($order, $validated, Auth::user());
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Delivery successfully rescheduled.',
+                'data' => $updated,
+            ]);
+        } catch (Exception $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
      * Cancel delivery order.
      */
     public function cancelOrder(Request $request, DeliveryOrder $order): JsonResponse
     {
+        TenantContext::authorize($order);
         $validated = $request->validate([
             'reason' => 'required|string|max:255',
         ]);
@@ -336,6 +378,7 @@ class DeliveryController extends Controller
      */
     public function confirmOrder(Request $request, DeliveryOrder $order): JsonResponse
     {
+        TenantContext::authorize($order);
         $validated = $request->validate([
             'status' => 'required|string|in:delivered,partially_delivered,failed',
             'failure_reason' => 'nullable|required_if:status,failed|string|in:customer_unavailable,address_not_found,customer_refused,vehicle_breakdown,damaged_goods,payment_issue,rescheduled_by_customer,other',
@@ -865,6 +908,121 @@ class DeliveryController extends Controller
                 'status' => 'success',
                 'message' => "Trip #{$trip->trip_code} successfully closed. Vehicle and driver released.",
                 'data' => $closed,
+            ]);
+        } catch (Exception $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Cancel a delivery trip, release fleet/driver, and restore orders.
+     */
+    public function cancelTrip(Request $request, DeliveryTrip $trip): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => 'required|string|max:255',
+        ]);
+
+        try {
+            $cancelled = $this->deliveryService->cancelTrip($trip, $validated['reason'], Auth::user());
+            return response()->json([
+                'status' => 'success',
+                'message' => "Trip #{$trip->trip_code} successfully cancelled.",
+                'data' => $cancelled,
+            ]);
+        } catch (Exception $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Reschedule trip departure date/time.
+     */
+    public function rescheduleTrip(Request $request, DeliveryTrip $trip): JsonResponse
+    {
+        $validated = $request->validate([
+            'planned_date' => 'required|date',
+            'planned_departure' => 'nullable|date',
+            'expected_return' => 'nullable|date',
+            'remarks' => 'nullable|string|max:255',
+            'sync_order_dates' => 'nullable|boolean',
+        ]);
+
+        try {
+            $updated = $this->deliveryService->rescheduleTrip($trip, $validated, Auth::user());
+            return response()->json([
+                'status' => 'success',
+                'message' => "Trip #{$trip->trip_code} schedule updated.",
+                'data' => $updated,
+            ]);
+        } catch (Exception $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Add an order stop to an existing trip in planning.
+     */
+    public function addStop(Request $request, DeliveryTrip $trip): JsonResponse
+    {
+        $validated = $request->validate([
+            'delivery_order_id' => 'required|exists:delivery_orders,id',
+        ]);
+
+        try {
+            $updated = $this->deliveryService->addStopToTrip($trip, (int) $validated['delivery_order_id'], Auth::user());
+            return response()->json([
+                'status' => 'success',
+                'message' => "Order added to Trip #{$trip->trip_code}.",
+                'data' => $updated,
+            ]);
+        } catch (Exception $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Remove a stop from an existing trip in planning.
+     */
+    public function removeStop(DeliveryTrip $trip, DeliveryTripStop $stop): JsonResponse
+    {
+        try {
+            $updated = $this->deliveryService->removeStopFromTrip($trip, (int) $stop->id, Auth::user());
+            return response()->json([
+                'status' => 'success',
+                'message' => "Stop removed from Trip #{$trip->trip_code}.",
+                'data' => $updated,
+            ]);
+        } catch (Exception $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+    }
+
+    /**
+     * Get printable trip manifest / gate pass.
+     */
+    public function tripManifest(DeliveryTrip $trip): JsonResponse
+    {
+        try {
+            $manifest = $this->deliveryService->getTripManifest($trip);
+            return response()->json([
+                'status' => 'success',
+                'data' => $manifest,
             ]);
         } catch (Exception $e) {
             return response()->json([

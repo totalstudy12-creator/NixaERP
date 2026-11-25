@@ -29,6 +29,8 @@ class ApiRouteSecurityInventoryTest extends TestCase
             'api/v1/apps/{identifier}/login',
             'api/public/invoices/{token}',
             'api/public/invoices/{token}/verify',
+            'api/auth/forgot-password',
+            'api/auth/reset-password',
         ];
         $apiRoutes = 0;
 
@@ -88,6 +90,10 @@ class ApiRouteSecurityInventoryTest extends TestCase
             'GET api/auth/{provider}/redirect-url',
             'GET api/auth/{provider}/redirect',
             'POST api/auth/{provider}/disconnect',
+            'GET api/financial-years',
+            'GET api/locations/states',
+            'GET api/locations/districts',
+            'GET api/locations/all',
         ];
 
         foreach (Route::getRoutes() as $route) {

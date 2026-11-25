@@ -1,0 +1,1 @@
+import{n as e}from"./auth-B8_T4EC3.js";function t(){let t=e(e=>e.hasPermission),n=e(e=>e.hasAnyPermission),r=e(e=>e.hasAllPermissions),i=e(e=>e.hasRole),a=e(e=>e.hasAnyRole),o=e(e=>e.isSuperAdmin),s=e(e=>e.user);return{can:t,canAny:n,canAll:r,hasRole:i,hasAnyRole:a,isSuperAdmin:o(),user:s}}export{t};

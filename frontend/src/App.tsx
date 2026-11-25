@@ -1,83 +1,85 @@
 // src/App.tsx
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { useEffect } from 'react';
-import {
-  LoginPage,
-  DashboardPage,
-  CompaniesPage,
-  CustomersPage,
-  OrdersPage,
-  InvoicesPage,
-  InvoiceDetailPage,
-  BranchesPage,
-  WarehousesPage,
-  UsersPage,
-  InventoryPage,
-  ReportsPage,
-  FilesPage,
-  PaymentsPage,
-  EditInvoicePage,
-  ManualOrdersPage,
-  AuditLogsPage,
-  SalesPOSPage,
-  PurchasePage,
-  BackupRestorePage,
-  EmployeesPage,
-  AttendancePage,
-  PayrollPage,
-  HrPayrollPage,
-  MediaLibraryPage,
-  MarketingPage,
-  BannerPosterPage,
-  QRPaymentPage,
-  NotificationsPage,
-  SettingsPage,
-  ProfilePage,
-  UserRoleManagementPage,
-  CustomersCRMPage,
-  DealersPage,
-  SuppliersPage,
-  AIAssistantPage,
-  PageTemplate,
-  CreateInvoicePage,
-  BankCashPage,
-  CashDrawerPage,
-  IncomePage,
-  ExpensesPage,
-  AutomationPage,
-  SecurityPage,
-  HealthMonitoringPage,
-  NotFoundPage,
-  CreatePurchaseInvoicePage,
-  EditPurchaseInvoicePage,
-  IncomeExpensePage,
-  SalesInvoiceReturnPage,
-  LeadsPage,
-  ContactsPage,
-  OpportunitiesPage,
-  CampaignsPage,
-  QuotationsPage,
-  CreateQuotationPage,
-  QuotationDetailPage,
-  StockTransfersPage,
-  BudgetsPage,
-  RecruitmentPage,
-  KnowledgeBasePage,
-  TicketsPage,
-  ProjectBoardsPage,
-  CalendarPage,
-  PublicInvoiceViewPage,
-  DeliveryDashboard,
-  DeliveryOrdersPage,
-  RoutePlanningPage,
-  TripManagementPage,
-  VehicleManagementPage,
-  DriverManagementPage,
-  LoadingChecklistPage,
-  TransportCostPage,
-  DeliveryCalendarPage,
-  DeliveryReportsPage,
-} from './pages';
+import { useEffect, lazy, Suspense } from 'react';
+import { LoginPage } from './pages/LoginPage';
+import { PageTemplate } from './pages/PageTemplate';
+import { NotFoundPage } from './pages/NotFoundPage';
+
+// Code-split routes with React.lazy
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const CompaniesPage = lazy(() => import('./pages/CompaniesPage').then((m) => ({ default: m.CompaniesPage })));
+const CustomersPage = lazy(() => import('./pages/CustomersPage').then((m) => ({ default: m.CustomersPage })));
+const CustomerLedgerPage = lazy(() => import('./pages/CustomerLedgerPage').then((m) => ({ default: m.CustomerLedgerPage })));
+const OrdersPage = lazy(() => import('./pages/OrdersPage').then((m) => ({ default: m.OrdersPage })));
+const InvoicesPage = lazy(() => import('./pages/InvoicesPage').then((m) => ({ default: m.InvoicesPage })));
+const InvoiceDetailPage = lazy(() => import('./pages/InvoiceDetailPage').then((m) => ({ default: m.InvoiceDetailPage })));
+const BranchesPage = lazy(() => import('./pages/BranchesPage').then((m) => ({ default: m.BranchesPage })));
+const WarehousesPage = lazy(() => import('./pages/WarehousesPage').then((m) => ({ default: m.WarehousesPage })));
+const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default: m.UsersPage })));
+const InventoryPage = lazy(() => import('./pages/InventoryPage').then((m) => ({ default: m.InventoryPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const FilesPage = lazy(() => import('./pages/FilesPage').then((m) => ({ default: m.FilesPage })));
+const PaymentsPage = lazy(() => import('./pages/PaymentsPage').then((m) => ({ default: m.PaymentsPage })));
+const EditInvoicePage = lazy(() => import('./pages/EditInvoicePage').then((m) => ({ default: m.EditInvoicePage })));
+const ManualOrdersPage = lazy(() => import('./pages/ManualOrdersPage').then((m) => ({ default: m.ManualOrdersPage })));
+const AuditLogsPage = lazy(() => import('./pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })));
+const SystemAuditMonitoringPage = lazy(() => import('./pages/SystemAuditMonitoringPage').then((m) => ({ default: m.SystemAuditMonitoringPage })));
+const SalesPOSPage = lazy(() => import('./pages/SalesPOSPage').then((m) => ({ default: m.SalesPOSPage })));
+const PurchasePage = lazy(() => import('./pages/PurchasePage').then((m) => ({ default: m.PurchasePage })));
+const BackupRestorePage = lazy(() => import('./pages/BackupRestorePage').then((m) => ({ default: m.BackupRestorePage })));
+const EmployeesPage = lazy(() => import('./pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
+const AttendancePage = lazy(() => import('./pages/AttendancePage').then((m) => ({ default: m.AttendancePage })));
+const PayrollPage = lazy(() => import('./pages/PayrollPage').then((m) => ({ default: m.PayrollPage })));
+const HrPayrollPage = lazy(() => import('./pages/HrPayrollPage').then((m) => ({ default: m.HrPayrollPage })));
+const MediaLibraryPage = lazy(() => import('./pages/MediaLibraryPage').then((m) => ({ default: m.MediaLibraryPage })));
+const MarketingPage = lazy(() => import('./pages/MarketingPage').then((m) => ({ default: m.MarketingPage })));
+const BannerPosterPage = lazy(() => import('./pages/BannerPosterPage').then((m) => ({ default: m.BannerPosterPage })));
+const QRPaymentPage = lazy(() => import('./pages/QRPaymentPage').then((m) => ({ default: m.QRPaymentPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const UserRoleManagementPage = lazy(() => import('./pages/UserRoleManagementPage').then((m) => ({ default: m.UserRoleManagementPage })));
+const CustomersCRMPage = lazy(() => import('./pages/CustomersCRMPage').then((m) => ({ default: m.CustomersCRMPage })));
+const DealersPage = lazy(() => import('./pages/DealersPage').then((m) => ({ default: m.DealersPage })));
+const SuppliersPage = lazy(() => import('./pages/SuppliersPage').then((m) => ({ default: m.SuppliersPage })));
+const AIAssistantPage = lazy(() => import('./pages/AIAssistantPage').then((m) => ({ default: m.AIAssistantPage })));
+const CreateInvoicePage = lazy(() => import('./pages/CreateInvoicePage').then((m) => ({ default: m.CreateInvoicePage })));
+const BankCashPage = lazy(() => import('./pages/BankCashPage').then((m) => ({ default: m.BankCashPage })));
+const CashDrawerPage = lazy(() => import('./pages/CashDrawerPage').then((m) => ({ default: m.CashDrawerPage })));
+const IncomePage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.IncomePage })));
+const ExpensesPage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.ExpensesPage })));
+const AutomationPage = lazy(() => import('./pages/AutomationPage').then((m) => ({ default: m.AutomationPage })));
+const SecurityPage = lazy(() => import('./pages/SecurityPage').then((m) => ({ default: m.SecurityPage })));
+const CreatePurchaseInvoicePage = lazy(() => import('./pages/CreatePurchaseInvoicePage').then((m) => ({ default: m.CreatePurchaseInvoicePage })));
+const EditPurchaseInvoicePage = lazy(() => import('./pages/EditPurchaseInvoicePage').then((m) => ({ default: m.EditPurchaseInvoicePage })));
+const PurchaseDetailPage = lazy(() => import('./pages/PurchaseDetailPage').then((m) => ({ default: m.PurchaseDetailPage })));
+const IncomeExpensePage = lazy(() => import('./pages/IncomeExpensePage').then((m) => ({ default: m.IncomeExpensePage })));
+const SalesInvoiceReturnPage = lazy(() => import('./pages/SalesInvoiceReturnPage').then((m) => ({ default: m.SalesInvoiceReturnPage })));
+const LeadsPage = lazy(() => import('./pages/CRMWorkspacePages').then((m) => ({ default: m.LeadsPage })));
+const ContactsPage = lazy(() => import('./pages/CRMWorkspacePages').then((m) => ({ default: m.ContactsPage })));
+const OpportunitiesPage = lazy(() => import('./pages/CRMWorkspacePages').then((m) => ({ default: m.OpportunitiesPage })));
+const CampaignsPage = lazy(() => import('./pages/CRMWorkspacePages').then((m) => ({ default: m.CampaignsPage })));
+const QuotationsPage = lazy(() => import('./pages/CRMWorkspacePages').then((m) => ({ default: m.QuotationsPage })));
+const CreateQuotationPage = lazy(() => import('./pages/CreateQuotationPage').then((m) => ({ default: m.CreateQuotationPage })));
+const QuotationDetailPage = lazy(() => import('./pages/QuotationDetailPage').then((m) => ({ default: m.QuotationDetailPage })));
+const StockTransfersPage = lazy(() => import('./pages/StockTransfersPage').then((m) => ({ default: m.StockTransfersPage })));
+const BudgetsPage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.BudgetsPage })));
+const RecruitmentPage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.RecruitmentPage })));
+const KnowledgeBasePage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.KnowledgeBasePage })));
+const TicketsPage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.TicketsPage })));
+const ProjectBoardsPage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.ProjectBoardsPage })));
+const CalendarPage = lazy(() => import('./pages/CalendarPage').then((m) => ({ default: m.CalendarPage })));
+const PublicInvoiceViewPage = lazy(() => import('./pages/PublicInvoiceViewPage').then((m) => ({ default: m.PublicInvoiceViewPage })));
+const DeliveryDashboard = lazy(() => import('./pages/Logistics/DeliveryDashboard'));
+const DeliveryOrdersPage = lazy(() => import('./pages/Logistics/DeliveryOrdersPage'));
+const RoutePlanningPage = lazy(() => import('./pages/Logistics/RoutePlanningPage'));
+const TripManagementPage = lazy(() => import('./pages/Logistics/TripManagementPage'));
+const VehicleManagementPage = lazy(() => import('./pages/Logistics/VehicleManagementPage'));
+const DriverManagementPage = lazy(() => import('./pages/Logistics/DriverManagementPage'));
+const LoadingChecklistPage = lazy(() => import('./pages/Logistics/LoadingChecklistPage'));
+const TransportCostPage = lazy(() => import('./pages/Logistics/TransportCostPage'));
+const DeliveryCalendarPage = lazy(() => import('./pages/Logistics/DeliveryCalendarPage'));
+const DeliveryReportsPage = lazy(() => import('./pages/Logistics/DeliveryReportsPage'));
 import { AppLayout } from './components/AppLayout';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { RequirePermission } from './components/RequirePermission';
@@ -162,6 +164,7 @@ const protectedRoutes: ProtectedRouteDef[] = [
   /* Masters */
   { path: 'companies', element: <CompaniesPage />, permissions: ['view companies'] },
   { path: 'customers', element: <CustomersPage />, permissions: ['view customers'] },
+  { path: 'customers/:id/ledger', element: <CustomerLedgerPage />, permissions: ['view customers', 'customers.view'] },
   { path: 'products', element: <Navigate to="/inventory" replace />, permissions: ['view products'] },
   { path: 'branches', element: <BranchesPage />, permissions: ['view branches'] },
   {
@@ -199,6 +202,7 @@ const protectedRoutes: ProtectedRouteDef[] = [
   { path: 'purchases', element: <PurchasePage />, permissions: ['view purchase invoices'] },
   { path: 'purchases/create', element: <CreatePurchaseInvoicePage />, permissions: ['create purchase invoices'] },
   { path: 'purchases/:id/edit', element: <EditPurchaseInvoicePage />, permissions: ['edit purchase invoices'] },
+  { path: 'purchases/:id', element: <PurchaseDetailPage />, permissions: ['view purchase invoices'] },
 
   /* Finance */
   { path: 'payments', element: <PaymentsPage />, permissions: ['view payments'] },
@@ -363,8 +367,8 @@ const protectedRoutes: ProtectedRouteDef[] = [
   { path: 'automation', element: <AutomationPage />, permissions: ['view settings'] },
   {
     path: 'health-monitoring',
-    element: <HealthMonitoringPage />,
-    permissions: ['health.view', 'view health', 'view health cron'],
+    element: <SystemAuditMonitoringPage />,
+    permissions: ['system.monitoring.view', 'health.view', 'view health', 'view health cron'],
   },
   {
     path: 'backup-restore',
@@ -375,6 +379,16 @@ const protectedRoutes: ProtectedRouteDef[] = [
     path: 'audit-logs',
     element: <AuditLogsPage />,
     permissions: ['view dashboard login activity', 'view admin login activity'],
+  },
+  {
+    path: 'system/audit-monitoring',
+    element: <SystemAuditMonitoringPage />,
+    permissions: ['system.monitoring.view', 'system.audit.view', 'view settings', 'view users'],
+  },
+  {
+    path: 'audit-monitoring',
+    element: <SystemAuditMonitoringPage />,
+    permissions: ['system.monitoring.view', 'system.audit.view', 'view settings', 'view users'],
   },
 
   /* Company / generic — accessible to any authenticated user */
@@ -449,52 +463,60 @@ function App() {
       {/* Populates the RBAC store with /me on every mount / token change */}
       <AuthBootstrap />
 
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/public/invoice/:token" element={<PublicInvoiceViewPage />} />
+      <Suspense
+        fallback={
+          <div className="flex h-screen w-full items-center justify-center bg-slate-50">
+            <div className="h-9 w-9 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent" />
+          </div>
+        }
+      >
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/public/invoice/:token" element={<PublicInvoiceViewPage />} />
 
-        <Route
-          path="/"
-          element={
-            <ProtectedRoute>
-              <AppLayout />
-            </ProtectedRoute>
-          }
-        >
-          <Route index element={<Navigate to="dashboard" replace />} />
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute>
+                <AppLayout />
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<Navigate to="dashboard" replace />} />
 
-          {protectedRoutes.map((route) => (
-            <Route
-              key={route.path}
-              path={route.path}
-              element={
-                route.permissions && route.permissions.length > 0 ? (
-                  <RequirePermission permissions={route.permissions}>
-                    {route.element}
-                  </RequirePermission>
-                ) : (
-                  route.element
-                )
-              }
-            />
-          ))}
+            {protectedRoutes.map((route) => (
+              <Route
+                key={route.path}
+                path={route.path}
+                element={
+                  route.permissions && route.permissions.length > 0 ? (
+                    <RequirePermission permissions={route.permissions}>
+                      {route.element}
+                    </RequirePermission>
+                  ) : (
+                    route.element
+                  )
+                }
+              />
+            ))}
 
-          {placeholderRoutes.map((page) => (
-            <Route
-              key={page.path}
-              path={page.path}
-              element={
-                <PageTemplate
-                  title={page.title}
-                  description={page.description}
-                />
-              }
-            />
-          ))}
+            {placeholderRoutes.map((page) => (
+              <Route
+                key={page.path}
+                path={page.path}
+                element={
+                  <PageTemplate
+                    title={page.title}
+                    description={page.description}
+                  />
+                }
+              />
+            ))}
 
-          <Route path="*" element={<NotFoundPage />} />
-        </Route>
-      </Routes>
+            <Route path="*" element={<NotFoundPage />} />
+          </Route>
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

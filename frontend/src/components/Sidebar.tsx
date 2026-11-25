@@ -185,7 +185,7 @@ const menuSections: MenuSection[] = [
       { icon: FiFolder, label: 'Media Library', path: '/media-library' },
       { icon: FiUserPlus, label: 'User Roles', path: '/user-roles' },
       { icon: FiClipboard, label: 'Audit Logs', path: '/audit-logs' },
-      { icon: FiActivity, label: 'Health Monitoring', path: '/health-monitoring' },
+      { icon: FiActivity, label: 'System Audit & Monitoring', path: '/system/audit-monitoring' },
       { icon: FiDatabase, label: 'Backup / Restore', path: '/backup-restore' },
       { icon: FiSettings, label: 'Settings', path: '/settings' },
     ],
@@ -336,7 +336,6 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
         className={`fixed bottom-0 left-0 top-20 z-50 flex w-72 transform flex-col bg-slate-950 text-slate-200 shadow-[4px_0_24px_-8px_rgba(0,0,0,0.4)] transition-transform duration-300 ease-in-out ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
-        role="navigation"
         aria-label="Main navigation"
       >
         {/* ─────────── Header ─────────── */}
@@ -492,7 +491,7 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
                   </span>
                   System online
                 </p>
-                <p className="mt-0.5 truncate text-[10px] text-slate-500">v1.2.8 · Business OS</p>
+                <p className="mt-0.5 truncate text-[10px] text-slate-500">v1.2.9 · Business OS</p>
               </div>
               <Link
                 to="/ai-assistant"

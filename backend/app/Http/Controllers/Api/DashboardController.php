@@ -8,6 +8,8 @@ use App\Models\Invoice;
 use App\Models\InvoiceItem;
 use App\Models\Product;
 use App\Models\PurchaseInvoice;
+use App\Services\TenantContext;
+use App\Services\CustomerBalanceService;
 use App\Models\Payment;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -83,11 +85,16 @@ class DashboardController extends Controller
         $companyId = $request->query('company_id');
         $branchId  = $request->query('branch_id');
 
-        if ($companyId && Schema::hasColumn($table, 'company_id')) {
-            $query->where("{$table}.company_id", (int) $companyId);
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $companyId ? (int) $companyId : null,
+            $branchId ? (int) $branchId : null
+        );
+
+        if ($scopedCompanyId && Schema::hasColumn($table, 'company_id')) {
+            $query->where("{$table}.company_id", $scopedCompanyId);
         }
-        if ($branchId && Schema::hasColumn($table, 'branch_id')) {
-            $query->where("{$table}.branch_id", (int) $branchId);
+        if ($scopedBranchId && Schema::hasColumn($table, 'branch_id')) {
+            $query->where("{$table}.branch_id", $scopedBranchId);
         }
     }
 
@@ -98,6 +105,17 @@ class DashboardController extends Controller
     {
         $from = $request->query('date_from') ?: $request->query('from');
         $to   = $request->query('date_to') ?: $request->query('to');
+
+        if (!$from && !$to && !$request->filled('period')) {
+            $fyParam = $request->query('financial_year') ?: ($request->query('fy') ?: $request->header('X-Financial-Year'));
+            if ($fyParam && strtolower(trim((string) $fyParam)) !== 'all' && strtolower(trim((string) $fyParam)) !== 'all time') {
+                $fyRange = \App\Services\FinancialYearService::getFinancialYearRange($fyParam);
+                if (!$fyRange['is_all']) {
+                    $from = $fyRange['start_date'];
+                    $to   = $fyRange['end_date'];
+                }
+            }
+        }
 
         if (!$from && !$to && $request->filled('period')) {
             $period = $request->query('period');
@@ -878,7 +896,7 @@ class DashboardController extends Controller
             ->join('invoices', 'invoice_items.invoice_id', '=', 'invoices.id')
             ->whereNull('products.deleted_at')
             ->whereNull('invoices.deleted_at')
-            ->where('invoices.status', '!=', 'draft')
+            ->whereNotIn('invoices.status', ['draft', 'cancelled', 'void'])
             ->select('products.name as product_name', DB::raw('SUM(invoice_items.quantity) as total_qty'))
             ->groupBy('products.id', 'products.name')
             ->orderByDesc('total_qty')
@@ -912,7 +930,7 @@ class DashboardController extends Controller
             ->join('invoices', 'invoice_items.invoice_id', '=', 'invoices.id')
             ->whereNull('products.deleted_at')
             ->whereNull('invoices.deleted_at')
-            ->where('invoices.status', '!=', 'draft')
+            ->whereNotIn('invoices.status', ['draft', 'cancelled', 'void'])
             ->select('products.name as product_name', DB::raw('SUM(invoice_items.quantity) as total_qty'))
             ->groupBy('products.id', 'products.name')
             ->orderBy('total_qty', 'asc')
@@ -978,13 +996,37 @@ class DashboardController extends Controller
 
         $limit = $this->validatedLimit($request, 5, 25);
 
+        $hasPaidAmount = Schema::hasColumn('invoices', 'paid_amount');
+        $hasPaymentReceived = Schema::hasColumn('invoices', 'payment_received');
+        $paidExpr = $hasPaidAmount && $hasPaymentReceived
+            ? 'SUM(COALESCE(invoices.paid_amount, invoices.payment_received, 0))'
+            : ($hasPaidAmount ? 'SUM(COALESCE(invoices.paid_amount, 0))' : ($hasPaymentReceived ? 'SUM(COALESCE(invoices.payment_received, 0))' : '0'));
+
         $q = Invoice::query()
-            ->join('customers', 'invoices.customer_id', '=', 'customers.id')
+            ->leftJoin('customers', 'invoices.customer_id', '=', 'customers.id')
             ->whereNull('invoices.deleted_at')
-            ->whereNull('customers.deleted_at')
-            ->where('invoices.status', '!=', 'draft')
-            ->select('customers.name as name', DB::raw('SUM(invoices.total_amount) as amount'))
-            ->groupBy('customers.id', 'customers.name')
+            ->where(function ($w) {
+                $w->whereNull('customers.deleted_at')
+                  ->orWhereNull('invoices.customer_id');
+            })
+            ->whereNotIn('invoices.status', ['draft', 'cancelled', 'void'])
+            ->select(
+                DB::raw('COALESCE(customers.id, 0) as id'),
+                DB::raw("COALESCE(customers.name, invoices.customer_name, 'Walk-in Customer') as name"),
+                DB::raw("COALESCE(customers.type, 'customer') as type"),
+                DB::raw("COALESCE(customers.email, '') as email"),
+                DB::raw("COALESCE(customers.contact_no, '') as contact_no"),
+                DB::raw('COUNT(invoices.id) as invoice_count'),
+                DB::raw('SUM(invoices.total_amount) as amount'),
+                DB::raw("{$paidExpr} as total_paid")
+            )
+            ->groupBy(
+                DB::raw('COALESCE(customers.id, 0)'),
+                DB::raw("COALESCE(customers.name, invoices.customer_name, 'Walk-in Customer')"),
+                DB::raw("COALESCE(customers.type, 'customer')"),
+                DB::raw("COALESCE(customers.email, '')"),
+                DB::raw("COALESCE(customers.contact_no, '')")
+            )
             ->orderByDesc('amount')
             ->limit($limit);
 
@@ -992,13 +1034,39 @@ class DashboardController extends Controller
         $this->applyDateRange($q, $request, 'invoices');
 
         $items = $q->get();
+        $totalTopAmount = (float) $items->sum('amount');
+
+        $customerIds = $items->pluck('id')->filter(fn ($id) => (int) $id > 0)->all();
+        $outstandingMap = [];
+        if (!empty($customerIds)) {
+            $customerRecords = Customer::whereIn('id', $customerIds)->get();
+            $outstandingMap = CustomerBalanceService::computeOutstandingMap($customerRecords);
+        }
 
         return response()->json([
             'success' => true,
-            'data' => $items->map(fn ($item) => [
-                'name'   => $item->name,
-                'amount' => (float) ($item->amount ?? 0),
-            ]),
+            'data' => $items->map(function ($item, $idx) use ($totalTopAmount, $outstandingMap) {
+                $cid = (int) $item->id;
+                // If customer is registered in system, use their exact real ledger outstanding balance.
+                // For walk-in customer (cid = 0), use uncollected invoice balance.
+                $outstanding = $cid > 0
+                    ? max(0.0, (float) ($outstandingMap[$cid] ?? 0.0))
+                    : max(0.0, (float) (($item->amount ?? 0) - ($item->total_paid ?? 0)));
+
+                return [
+                    'id'            => $cid,
+                    'rank'          => $idx + 1,
+                    'name'          => $item->name,
+                    'type'          => $item->type,
+                    'email'         => $item->email,
+                    'contact_no'    => $item->contact_no,
+                    'invoice_count' => (int) $item->invoice_count,
+                    'amount'        => (float) ($item->amount ?? 0),
+                    'total_paid'    => (float) ($item->total_paid ?? 0),
+                    'outstanding'   => $outstanding,
+                    'percentage'    => $totalTopAmount > 0 ? round(((float) ($item->amount ?? 0) / $totalTopAmount) * 100, 1) : 0,
+                ];
+            }),
         ]);
     }
 
@@ -1016,11 +1084,23 @@ class DashboardController extends Controller
         $limit = $this->validatedLimit($request, 5, 25);
 
         $q = PurchaseInvoice::query()
-            ->join('suppliers', 'purchase_invoices.supplier_id', '=', 'suppliers.id')
+            ->leftJoin('suppliers', 'purchase_invoices.supplier_id', '=', 'suppliers.id')
             ->whereNull('purchase_invoices.deleted_at')
-            ->whereNull('suppliers.deleted_at')
-            ->select('suppliers.name as name', DB::raw('SUM(purchase_invoices.grand_total) as amount'))
-            ->groupBy('suppliers.id', 'suppliers.name')
+            ->where(function ($w) {
+                $w->whereNull('suppliers.deleted_at')
+                  ->orWhereNull('purchase_invoices.supplier_id');
+            })
+            ->whereNotIn('purchase_invoices.status', ['draft', 'cancelled', 'void'])
+            ->select(
+                DB::raw('COALESCE(suppliers.id, 0) as id'),
+                DB::raw("COALESCE(suppliers.name, 'General Supplier') as name"),
+                DB::raw('COUNT(purchase_invoices.id) as invoice_count'),
+                DB::raw('SUM(purchase_invoices.grand_total) as amount')
+            )
+            ->groupBy(
+                DB::raw('COALESCE(suppliers.id, 0)'),
+                DB::raw("COALESCE(suppliers.name, 'General Supplier')")
+            )
             ->orderByDesc('amount')
             ->limit($limit);
 
@@ -1028,12 +1108,17 @@ class DashboardController extends Controller
         $this->applyDateRange($q, $request, 'purchase_invoices');
 
         $items = $q->get();
+        $totalTopAmount = (float) $items->sum('amount');
 
         return response()->json([
             'success' => true,
-            'data' => $items->map(fn ($item) => [
-                'name'   => $item->name,
-                'amount' => (float) ($item->amount ?? 0),
+            'data' => $items->map(fn ($item, $idx) => [
+                'id'            => (int) $item->id,
+                'rank'          => $idx + 1,
+                'name'          => $item->name,
+                'invoice_count' => (int) $item->invoice_count,
+                'amount'        => (float) ($item->amount ?? 0),
+                'percentage'    => $totalTopAmount > 0 ? round(((float) ($item->amount ?? 0) / $totalTopAmount) * 100, 1) : 0,
             ]),
         ]);
     }
@@ -1533,7 +1618,7 @@ class DashboardController extends Controller
             ->join('customers', 'invoices.customer_id', '=', 'customers.id')
             ->whereNull('invoices.deleted_at')
             ->whereNull('customers.deleted_at')
-            ->where('invoices.status', '!=', 'draft')
+            ->whereNotIn('invoices.status', ['draft', 'cancelled', 'void'])
             ->select(
                 DB::raw("COALESCE(customers.billing_city, customers.shipping_city, '') as district"),
                 DB::raw('SUM(invoices.total_amount) as sales'),
@@ -1700,7 +1785,7 @@ class DashboardController extends Controller
                 ->join('customers', 'invoices.customer_id', '=', 'customers.id')
                 ->whereNull('invoices.deleted_at')
                 ->whereNull('customers.deleted_at')
-                ->where('invoices.status', '!=', 'draft')
+                ->whereNotIn('invoices.status', ['draft', 'cancelled', 'void'])
                 ->select('customers.name', 'customers.email', DB::raw('SUM(invoices.total_amount) as total_amount'), DB::raw('COUNT(invoices.id) as invoice_count'))
                 ->groupBy('customers.id', 'customers.name', 'customers.email')
                 ->orderByDesc('total_amount')
@@ -1739,7 +1824,7 @@ class DashboardController extends Controller
             $branchSales = Invoice::query()
                 ->join('branches', 'invoices.branch_id', '=', 'branches.id')
                 ->whereNull('invoices.deleted_at')
-                ->where('invoices.status', '!=', 'draft')
+                ->whereNotIn('invoices.status', ['draft', 'cancelled', 'void'])
                 ->select('branches.name', DB::raw('SUM(invoices.total_amount) as total_amount'), DB::raw('COUNT(invoices.id) as invoice_count'))
                 ->groupBy('branches.id', 'branches.name')
                 ->orderByDesc('total_amount')
@@ -1749,7 +1834,7 @@ class DashboardController extends Controller
             $companySales = Invoice::query()
                 ->join('companies', 'invoices.company_id', '=', 'companies.id')
                 ->whereNull('invoices.deleted_at')
-                ->where('invoices.status', '!=', 'draft')
+                ->whereNotIn('invoices.status', ['draft', 'cancelled', 'void'])
                 ->select('companies.name', DB::raw('SUM(invoices.total_amount) as total_amount'), DB::raw('COUNT(invoices.id) as invoice_count'))
                 ->groupBy('companies.id', 'companies.name')
                 ->orderByDesc('total_amount')

@@ -40,12 +40,15 @@ class ContactController extends Controller
             $query->where('is_active', filter_var($request->input('is_active'), FILTER_VALIDATE_BOOLEAN));
         }
 
-        if ($companyId = $request->input('company_id')) {
-            $query->where('company_id', $companyId);
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
         }
-
-        if ($branchId = $request->input('branch_id')) {
-            $query->where('branch_id', $branchId);
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
         }
 
         $sortBy = $request->input('sort_by', 'created_at');

@@ -37,7 +37,7 @@ export * from './StockTransfersPage';
 export * from './OperationsWorkspacePages';
 export * from './DealersPage';
 export * from './SuppliersPage';
-export * from './HealthMonitoringPage';
+export * from './SystemAuditMonitoringPage';
 export * from './BackupRestorePage';
 export * from './PageTemplate';
 
@@ -60,4 +60,5 @@ export { IncomeExpensePage } from './IncomeExpensePage';
 export * from './CreateQuotationPage';
 export * from './QuotationDetailPage';
 export * from './PublicInvoiceViewPage';
+export * from './PurchaseDetailPage';
 export * from './Logistics';

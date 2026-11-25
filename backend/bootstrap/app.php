@@ -3,6 +3,9 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -15,6 +18,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->api(prepend: [
             \App\Http\Middleware\AllowCors::class,
+            \App\Http\Middleware\SecurityHeaders::class,
+            \App\Http\Middleware\ApiMonitoringMiddleware::class,
         ]);
 
         $middleware->alias([
@@ -25,7 +30,29 @@ return Application::configure(basePath: dirname(__DIR__))
     })
 
     ->withExceptions(function (Exceptions $exceptions): void {
-        // existing handling preserved
+        $exceptions->reportable(function (\Throwable $e) {
+            \App\Services\ErrorMonitoringService::recordException($e);
+        });
+
+        $exceptions->render(function (ModelNotFoundException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Requested resource not found.',
+                    'code'    => 'RESOURCE_NOT_FOUND',
+                ], 404);
+            }
+        });
+
+        $exceptions->render(function (NotFoundHttpException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Endpoint not found.',
+                    'code'    => 'NOT_FOUND',
+                ], 404);
+            }
+        });
     })
 
     ->create();

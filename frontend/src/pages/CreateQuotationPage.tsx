@@ -34,6 +34,8 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../api';
 import { useAuthStore } from '../store/auth';
+import { StateDistrictSelect } from '../components/StateDistrictSelect';
+import { DEFAULT_STATE, DEFAULT_DISTRICT } from '../data/indiaLocations';
 
 /* ============================================================
  * Types
@@ -436,8 +438,8 @@ export function CreateQuotationPage() {
     gst_number: '',
     pan: '',
     billing_street: '',
-    billing_city: '',
-    billing_state: '',
+    billing_city: DEFAULT_DISTRICT,
+    billing_state: DEFAULT_STATE,
     billing_pincode: '',
   });
 
@@ -738,8 +740,8 @@ export function CreateQuotationPage() {
       gst_number: '',
       pan: '',
       billing_street: '',
-      billing_city: '',
-      billing_state: '',
+      billing_city: DEFAULT_DISTRICT,
+      billing_state: DEFAULT_STATE,
       billing_pincode: '',
     });
     setShowCustomerModal(true);
@@ -2029,33 +2031,16 @@ export function CreateQuotationPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">City</label>
-                  <input
-                    type="text"
-                    value={newCustomerForm.billing_city}
-                    onChange={(e) =>
-                      setNewCustomerForm((p) => ({ ...p, billing_city: clampStr(e.target.value, LIMITS.cityMax) }))
-                    }
-                    placeholder="City"
-                    className="field-input w-full"
-                    maxLength={LIMITS.cityMax}
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">State</label>
-                  <input
-                    type="text"
-                    value={newCustomerForm.billing_state}
-                    onChange={(e) =>
-                      setNewCustomerForm((p) => ({ ...p, billing_state: clampStr(e.target.value, LIMITS.stateMax) }))
-                    }
-                    placeholder="State"
-                    className="field-input w-full"
-                    maxLength={LIMITS.stateMax}
-                  />
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <StateDistrictSelect
+                  layout="contents"
+                  stateValue={newCustomerForm.billing_state}
+                  districtValue={newCustomerForm.billing_city}
+                  onStateChange={(v) => setNewCustomerForm((p) => ({ ...p, billing_state: v }))}
+                  onDistrictChange={(v) => setNewCustomerForm((p) => ({ ...p, billing_city: v }))}
+                  stateLabel="State"
+                  districtLabel="City / District"
+                />
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">Pincode</label>
                   <input

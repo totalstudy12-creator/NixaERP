@@ -63,10 +63,10 @@ class UploadController extends Controller
             ], 422);
         }
 
-        // Additional SVG sanity check to prevent stored XSS
+        // Additional SVG sanity check to prevent stored XSS (script tags, event handlers, foreignObject, javascript URIs)
         if ($rawExt === 'svg') {
             $svgContent = file_get_contents($file->getRealPath());
-            if ($svgContent && preg_match('/<script|javascript:|onload=|onerror=/i', $svgContent)) {
+            if ($svgContent && preg_match('/<script|javascript:|data:text\/html|<foreignObject|<object|<embed|<iframe|on\w+\s*=|xlink:href\s*=\s*["\']?\s*javascript/i', $svgContent)) {
                 return response()->json([
                     'success' => false,
                     'message' => 'SVG file contains disallowed active script elements.',

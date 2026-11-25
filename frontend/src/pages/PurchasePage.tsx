@@ -1,6 +1,6 @@
 // src/pages/PurchasePage.tsx
 import React, {
-  useEffect, useState, useCallback, useMemo, lazy, Suspense, memo, useRef, startTransition,
+  useEffect, useLayoutEffect, useState, useCallback, useMemo, lazy, Suspense, memo, useRef, startTransition,
 } from 'react';
 import ReactDOM from 'react-dom';
 import {
@@ -9,12 +9,14 @@ import {
   FiUpload, FiX, FiTrendingUp, FiTrendingDown, FiCalendar, FiHome, FiCamera, FiCheck,
   FiArrowRight, FiArrowLeft, FiUserPlus, FiDollarSign, FiImage, FiInfo, FiZap,
   FiRefreshCw, FiSave, FiTag, FiPercent, FiSliders, FiPhone, FiMail, FiMapPin, FiHash,
+  FiClock,
 } from 'react-icons/fi';
 import { Link, useNavigate } from 'react-router-dom';
 import { apiClient } from '../api';
 import { useNotification } from '../components/NotificationContext';
 import { addAppLog } from '../services/appLogger';
 import InvoicePrint from '../components/InvoicePrint';
+import { useFyStore } from '../store/fyStore';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -198,9 +200,18 @@ function getCookie(name: string): string | null {
     const key = encodeURIComponent(name);
     const parts = document.cookie ? document.cookie.split(/;\s*/) : [];
     for (const part of parts) {
-      const [k, ...rest] = part.split('=');
-      if (decodeURIComponent(k) === name) return decodeURIComponent(rest.join('='));
-      if (k === key) return decodeURIComponent(rest.join('='));
+      if (!part) continue;
+      const [rawK, ...rest] = part.split('=');
+      if (!rawK) continue;
+      try {
+        const decodedK = decodeURIComponent(rawK.trim());
+        if (decodedK === name || rawK.trim() === key) {
+          return decodeURIComponent(rest.join('='));
+        }
+      } catch {
+        // Skip malformed individual cookie without breaking remaining reads
+        continue;
+      }
     }
     return null;
   } catch { return null; }
@@ -253,24 +264,43 @@ function loadAliases(): AliasBundle {
 
 function saveAliases(next: AliasBundle): void {
   next.updatedAt = Date.now();
-  // Trim to avoid cookie bloat; cap each map
-  const cap = (m: Record<string, unknown>, limit = 220): Record<string, unknown> => {
+  // Safe trimming to avoid cookie size truncation (~3.5 KB budget)
+  const trimMap = (m: Record<string, unknown>, limit: number): Record<string, unknown> => {
     const entries = Object.entries(m);
     if (entries.length <= limit) return m;
     return Object.fromEntries(entries.slice(entries.length - limit));
   };
-  const compact: AliasBundle = {
-    products: cap(next.products) as Record<string, number>,
-    productHsn: cap(next.productHsn) as Record<string, number>,
-    suppliers: cap(next.suppliers) as Record<string, number>,
-    supplierGstin: cap(next.supplierGstin) as Record<string, number>,
-    units: cap(next.units, 120) as Record<string, string>,
-    hsn: cap(next.hsn) as Record<string, string>,
+
+  let limit = 80;
+  let compact: AliasBundle = {
+    products: trimMap(next.products, limit) as Record<string, number>,
+    productHsn: trimMap(next.productHsn, limit) as Record<string, number>,
+    suppliers: trimMap(next.suppliers, 40) as Record<string, number>,
+    supplierGstin: trimMap(next.supplierGstin, 40) as Record<string, number>,
+    units: trimMap(next.units, 30) as Record<string, string>,
+    hsn: trimMap(next.hsn, 40) as Record<string, string>,
     updatedAt: next.updatedAt,
   };
-  try {
-    setCookie(COOKIE_ALIAS_KEY, JSON.stringify(compact));
-  } catch { /* ignore */ }
+
+  let json = JSON.stringify(compact);
+  // Ensure total size is under 3500 bytes to stay well clear of 4KB browser limit
+  while (json.length > 3500 && limit > 10) {
+    limit = Math.floor(limit * 0.7);
+    compact = {
+      products: trimMap(compact.products, limit) as Record<string, number>,
+      productHsn: trimMap(compact.productHsn, limit) as Record<string, number>,
+      suppliers: trimMap(compact.suppliers, Math.max(5, Math.floor(limit / 2))) as Record<string, number>,
+      supplierGstin: trimMap(compact.supplierGstin, Math.max(5, Math.floor(limit / 2))) as Record<string, number>,
+      units: trimMap(compact.units, 20) as Record<string, string>,
+      hsn: trimMap(compact.hsn, Math.max(5, Math.floor(limit / 2))) as Record<string, string>,
+      updatedAt: compact.updatedAt,
+    };
+    json = JSON.stringify(compact);
+  }
+
+  if (json.length <= 3800) {
+    setCookie(COOKIE_ALIAS_KEY, json);
+  }
 }
 
 function rememberSupplierAlias(name: string, gstin: string | undefined, id: number): void {
@@ -304,9 +334,13 @@ function rememberProductAlias(
 function rememberUnitAlias(rawUnit: string, canonical: string): void {
   const raw = String(rawUnit || '').trim().toUpperCase();
   const canon = String(canonical || '').trim().toUpperCase();
-  if (!raw || !canon) return;
   const a = loadAliases();
-  a.units[raw] = canon;
+  if (!raw) return;
+  if (!canon) {
+    delete a.units[raw];
+  } else {
+    a.units[raw] = canon;
+  }
   saveAliases(a);
 }
 
@@ -363,7 +397,7 @@ function sanitizeMessage(raw: unknown): string {
     .replace(/\[object \([^)]*\)\]/g, '')
     .replace(/Stack trace:[\s\S]*/i, '')
     .replace(/at\s+[^\n]+\([^\n]+\)/g, '')
-    .replace(/[A-Z]:\\\\?[^\s"']+/g, '')
+    .replace(/[A-Z]:\\[^\s"']+/g, '')
     .replace(/\/(?:var|usr|home|opt)\/[^\s"']+/g, '')
     .replace(/SQLSTATE\[[^\]]+\][^\n]*/gi, '')
     .replace(/Illuminate\\\\[A-Za-z\\\\]+/g, '')
@@ -453,6 +487,11 @@ function safeNum(value: unknown): number {
   const n = typeof value === 'number' ? value : parseFloat(String(value ?? ''));
   return Number.isFinite(n) ? n : 0;
 }
+function safeNumOrUndefined(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const n = typeof value === 'number' ? value : parseFloat(String(value));
+  return Number.isFinite(n) ? n : undefined;
+}
 function safeStr(value: unknown, fallback = ''): string {
   if (value == null) return fallback;
   return String(value);
@@ -489,16 +528,51 @@ function formatCurrency(value: unknown): string {
 function normalizeDateInput(value: unknown): string {
   if (!value) return '';
   const str = String(value).trim();
+  if (!str) return '';
+
+  // Already ISO: YYYY-MM-DD
   if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  const d = new Date(str);
-  if (Number.isNaN(d.getTime())) {
-    const s = str.slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+
+  // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY (or with 2-digit year)
+  const dmyMatch = str.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
+  if (dmyMatch) {
+    let day = parseInt(dmyMatch[1], 10);
+    let month = parseInt(dmyMatch[2], 10);
+    let year = parseInt(dmyMatch[3], 10);
+    if (year < 100) year += year > 70 ? 1900 : 2000;
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
   }
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+
+  // DD Mon YYYY (e.g., "15 Jan 2026", "15-Jan-2026")
+  const monMatch = str.match(/^(\d{1,2})[\s\-\/]([A-Za-z]{3,9})[\s\-\/](\d{2,4})$/);
+  if (monMatch) {
+    const day = parseInt(monMatch[1], 10);
+    let year = parseInt(monMatch[3], 10);
+    if (year < 100) year += year > 70 ? 1900 : 2000;
+    const months: Record<string, string> = {
+      jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+      jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12',
+    };
+    const monKey = monMatch[2].slice(0, 3).toLowerCase();
+    if (months[monKey] && day >= 1 && day <= 31) {
+      return `${year}-${months[monKey]}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  // JS Date fallback
+  const d = new Date(str);
+  if (!Number.isNaN(d.getTime())) {
+    const y = d.getFullYear();
+    if (y >= 1970 && y <= 2100) {
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+  }
+
+  return '';
 }
 
 function formatDate(value: unknown): string {
@@ -637,8 +711,19 @@ function useApiCache<T>(key: string, fetcher: () => Promise<T>, ttlMs = CACHE_TT
 /* Shared table head + skeletons + stat card                           */
 /* ------------------------------------------------------------------ */
 
-function TableHeadLabel({ children, align = 'left' }: { children: React.ReactNode; align?: 'left' | 'right' }) {
+function TableHeadLabel({
+  children, sortable = false, onClick, align = 'left',
+}: {
+  children: React.ReactNode; sortable?: boolean; onClick?: () => void; align?: 'left' | 'right';
+}) {
   const alignClass = align === 'right' ? 'justify-end' : '';
+  if (sortable && onClick) {
+    return (
+      <button type="button" onClick={onClick} className={`inline-flex items-center gap-1 ${alignClass} ${TABLE_HEAD_CLASS} transition hover:text-slate-800`}>
+        {children}
+      </button>
+    );
+  }
   return <span className={`inline-flex items-center gap-1 ${alignClass} ${TABLE_HEAD_CLASS}`}>{children}</span>;
 }
 
@@ -656,9 +741,9 @@ StatCardSkeleton.displayName = 'StatCardSkeleton';
 type Accent = 'indigo' | 'emerald' | 'rose' | 'amber' | 'violet' | 'teal';
 
 const StatCard = memo(({
-  icon: Icon, label, value, accent = 'indigo', prefix,
+  icon: Icon, label, value, accent = 'indigo', prefix, hint, updating,
 }: {
-  icon: React.ElementType; label: string; value: string | number; accent?: Accent; prefix?: string;
+  icon: React.ElementType; label: string; value: string | number; accent?: Accent; prefix?: string; hint?: string; updating?: boolean;
 }) => {
   const accents: Record<Accent, { bg: string; icon: string; ring: string }> = {
     indigo: { bg: 'bg-indigo-50', icon: 'text-indigo-600', ring: 'ring-indigo-500/10' },
@@ -673,17 +758,83 @@ const StatCard = memo(({
     <div className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300/80 hover:shadow-[0_8px_24px_-12px_rgba(15,23,42,0.15)]">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{label}</p>
+          <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+            {label}
+            {updating && (
+              <span className="inline-flex h-3 w-3 animate-spin items-center justify-center rounded-full border border-slate-300 border-t-transparent" />
+            )}
+          </p>
           <p className="mt-2 truncate text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{prefix}{value}</p>
+          {hint && <p className="mt-1.5 text-xs text-slate-500 truncate">{hint}</p>}
         </div>
         <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${style.bg} ring-1 ${style.ring}`}>
           <Icon size={18} className={style.icon} />
         </div>
       </div>
+      <div className="pointer-events-none absolute -right-6 -top-6 h-20 w-20 rounded-full bg-gradient-to-br from-slate-100/70 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
     </div>
   );
 });
 StatCard.displayName = 'StatCard';
+
+function purchaseStatusBadge(status?: string | null) {
+  const value = String(status ?? 'Draft').toLowerCase();
+  const config: Record<string, { label: string; className: string; dot: string }> = {
+    received: { label: 'Received', className: 'border-emerald-200/70 bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' },
+    partially_received: { label: 'Partially Received', className: 'border-sky-200/70 bg-sky-50 text-sky-700', dot: 'bg-sky-500' },
+    ordered: { label: 'Ordered', className: 'border-indigo-200/70 bg-indigo-50 text-indigo-700', dot: 'bg-indigo-500' },
+    pending: { label: 'Pending', className: 'border-amber-200/70 bg-amber-50 text-amber-700', dot: 'bg-amber-500' },
+    draft: { label: 'Draft', className: 'border-slate-200 bg-slate-50 text-slate-600', dot: 'bg-slate-400' },
+    cancelled: { label: 'Cancelled', className: 'border-rose-200/70 bg-rose-50 text-rose-700', dot: 'bg-rose-500' },
+    completed: { label: 'Completed', className: 'border-emerald-200/70 bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' },
+  };
+  const selected = config[value] ?? { label: status || 'Draft', className: 'border-slate-200 bg-slate-50 text-slate-600', dot: 'bg-slate-400' };
+  return (
+    <Badge variant="outline" className={`gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${selected.className}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${selected.dot}`} />
+      {selected.label}
+    </Badge>
+  );
+}
+
+function purchasePaymentBadge(status?: string | null) {
+  const value = String(status ?? 'Unpaid').toLowerCase();
+  const config: Record<string, { label: string; className: string; dot: string }> = {
+    paid: { label: 'Fully Paid', className: 'border-emerald-200/70 bg-emerald-50 text-emerald-700', dot: 'bg-emerald-500' },
+    partial: { label: 'Partial', className: 'border-sky-200/70 bg-sky-50 text-sky-700', dot: 'bg-sky-500' },
+    unpaid: { label: 'Unpaid', className: 'border-rose-200/70 bg-rose-50 text-rose-700', dot: 'bg-rose-500' },
+    overdue: { label: 'Overdue', className: 'border-rose-300 bg-rose-100 text-rose-800', dot: 'bg-rose-600' },
+  };
+  const selected = config[value] ?? { label: status || 'Unpaid', className: 'border-slate-200 bg-slate-50 text-slate-600', dot: 'bg-slate-400' };
+  return (
+    <Badge variant="outline" className={`gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${selected.className}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${selected.dot}`} />
+      {selected.label}
+    </Badge>
+  );
+}
+
+function NativeSelect({
+  value, onChange, options, disabled, ariaLabel, className = '',
+}: {
+  value: string; onChange: (value: string) => void; options: { value: string; label: string }[];
+  disabled?: boolean; ariaLabel: string; className?: string;
+}) {
+  return (
+    <div className={`relative ${className}`}>
+      <select
+        aria-label={ariaLabel}
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white px-3.5 pr-9 text-sm font-medium text-slate-700 outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"
+      >
+        {options.map((option) => (<option key={option.value} value={option.value}>{option.label}</option>))}
+      </select>
+      <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* Action Dropdown                                                     */
@@ -707,18 +858,18 @@ const ActionDropdown = memo(({
 
   const toggle = useCallback(() => {
     startTransition(() => {
-      setOpen((prev) => {
-        const willOpen = !prev;
-        if (willOpen && buttonRef.current) {
-          const rect = buttonRef.current.getBoundingClientRect();
-          const left = Math.min(Math.max(MENU_MARGIN, rect.right - MENU_WIDTH), window.innerWidth - MENU_WIDTH - MENU_MARGIN);
-          const top = rect.bottom + MENU_HEIGHT <= window.innerHeight - MENU_MARGIN ? rect.bottom + 4 : Math.max(MENU_MARGIN, rect.top - MENU_HEIGHT - 4);
-          setMenuStyle({ position: 'fixed', left, top, width: MENU_WIDTH, zIndex: 9999 });
-        }
-        return willOpen;
-      });
+      setOpen((prev) => !prev);
     });
   }, []);
+
+  useLayoutEffect(() => {
+    if (open && buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect();
+      const left = Math.min(Math.max(MENU_MARGIN, rect.right - MENU_WIDTH), window.innerWidth - MENU_WIDTH - MENU_MARGIN);
+      const top = rect.bottom + MENU_HEIGHT <= window.innerHeight - MENU_MARGIN ? rect.bottom + 4 : Math.max(MENU_MARGIN, rect.top - MENU_HEIGHT - 4);
+      setMenuStyle({ position: 'fixed', left, top, width: MENU_WIDTH, zIndex: 9999 });
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -751,6 +902,11 @@ const ActionDropdown = memo(({
       {open && ReactDOM.createPortal(
         <div ref={menuRef} role="menu" style={menuStyle}
           className="animate-fadeIn overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-xl shadow-slate-900/10">
+          <Link to={`/purchases/${row.id}`}
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-800 transition hover:bg-slate-50"
+            onClick={() => closeAndAct(() => {})}>
+            <FiEye size={16} className="text-indigo-600" /> View Full Page
+          </Link>
           <Link to={`/purchases/${row.id}/edit`}
             className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 transition hover:bg-slate-50"
             onClick={() => closeAndAct(() => {})}>
@@ -946,7 +1102,7 @@ function buildPurchasePayload(input: BuildPurchaseInput): Record<string, unknown
     purchase_date: input.purchaseDate,
     due_date: input.dueDate,
     company_id: input.companyId,
-    branch_id: input.branchId ?? 1,
+    branch_id: input.branchId !== undefined ? input.branchId : null,
     status: (input.status || 'Ordered').toLowerCase(),
     warehouse: input.warehouse || 'Main Warehouse',
 
@@ -1003,7 +1159,7 @@ function buildPurchasePayload(input: BuildPurchaseInput): Record<string, unknown
         account_number: '',
         remarks: p.remarks || '',
         company_id: input.companyId,
-        branch_id: input.branchId ?? 1,
+        branch_id: input.branchId !== undefined ? input.branchId : null,
       })),
 
     total_amount: round2(input.grandTotal),
@@ -1060,10 +1216,14 @@ async function createPurchaseWithVerification(
     const detailed = getDetailedError(err);
     const status = (err as { status?: number; response?: { status?: number } })?.status
       ?? (err as { response?: { status?: number } })?.response?.status;
-    console.warn('[OCR] POST /purchase-invoices failed:', detailed, '(status', status, ') — verifying…');
-    await sleep(800);
-    const found = await findPurchaseByNumber(purchaseNumber);
-    if (found) return { success: true, data: found, verified: true };
+    console.warn('[OCR] POST /purchase-invoices failed:', detailed, '(status', status, ') — verifying with exponential backoff…');
+    // Exponential retry backoff: 0.8s -> 1.5s -> 2.5s -> 4s
+    const backoffDelays = [800, 1500, 2500, 4000];
+    for (const delay of backoffDelays) {
+      await sleep(delay);
+      const found = await findPurchaseByNumber(purchaseNumber);
+      if (found) return { success: true, data: found, verified: true };
+    }
     return { success: false, error: getErrorMessage(err, 'Failed to create purchase.') };
   }
 }
@@ -1082,8 +1242,6 @@ const GEMINI_MODEL_FALLBACKS = [
   'gemini-1.5-flash-latest',
   'gemini-1.5-pro',
 ] as const;
-
-const FALLBACK_GEMINI_MODEL = GEMINI_MODEL_FALLBACKS[1];
 
 function isGeminiApiKey(key: string): boolean {
   const k = (key || '').trim();
@@ -1284,8 +1442,7 @@ function readGeminiConfig(): {
 
   if (typeof console !== 'undefined') {
     console.info(
-      `[Gemini] source=${source || 'NONE'} model=${model} ` +
-      `present=${Boolean(apiKey)} kind=${authKind} prefix=${apiKey.slice(0, 6)}`
+      `[Gemini] source=${source || 'NONE'} model=${model} present=${Boolean(apiKey)} kind=${authKind}`
     );
   }
 
@@ -1350,9 +1507,18 @@ function classifyOCRError(error: unknown): OCRErrorInfo {
   return { kind: 'unknown', message: msg || 'OCR extraction failed.', canRetry: true, canSwitchModel: true };
 }
 
-async function extractWithGemini(file: File, modelOverride?: string): Promise<OCRInvoiceData> {
+async function extractWithGemini(file: File, modelOverride?: string, signal?: AbortSignal): Promise<OCRInvoiceData> {
   const { apiKey, model: configuredModel, authKind, source } = readGeminiConfig();
   const model = modelOverride || configuredModel;
+
+  // Early validation of file types
+  const lowerName = file.name.toLowerCase();
+  const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(lowerName);
+  const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+
+  if (!isImage && !isPdf) {
+    throw new Error('Unsupported file format. Please upload a PNG, JPG, WEBP, or PDF invoice.');
+  }
 
   if (!apiKey) {
     throw new Error(
@@ -1362,19 +1528,24 @@ async function extractWithGemini(file: File, modelOverride?: string): Promise<OC
 
   if (authKind === 'unknown') {
     throw new Error(
-      `The saved credential (starts with "${apiKey.slice(0, 6)}…", source: ${source || 'unknown'}) ` +
+      `The saved credential (source: ${source || 'unknown'}) ` +
       'is not a recognized Google API key. Gemini API keys look like "AIzaSy…" or "AQ.Ab8RN6…". ' +
       'Please replace it in Settings → AI.'
     );
   }
 
   const base64 = await fileToBase64(file);
+  const rawMime = file.type || (isPdf ? 'application/pdf' : 'image/jpeg');
 
-  const baseUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const url = authKind === 'oauth' ? baseUrl : `${baseUrl}?key=${encodeURIComponent(apiKey)}`;
+  // Direct endpoint: Use 'x-goog-api-key' header to avoid leaking key into query strings or Referer headers
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (authKind === 'oauth') headers.Authorization = `Bearer ${apiKey}`;
+  if (authKind === 'oauth') {
+    headers.Authorization = `Bearer ${apiKey}`;
+  } else {
+    headers['x-goog-api-key'] = apiKey;
+  }
 
   const payload = {
     contents: [{
@@ -1383,7 +1554,7 @@ async function extractWithGemini(file: File, modelOverride?: string): Promise<OC
         { text: GEMINI_OCR_PROMPT },
         {
           inlineData: {
-            mimeType: file.type || 'image/jpeg',
+            mimeType: rawMime,
             data: base64.includes('base64,') ? base64.split('base64,')[1] : base64,
           },
         },
@@ -1395,17 +1566,38 @@ async function extractWithGemini(file: File, modelOverride?: string): Promise<OC
     },
   };
 
+  // 60-second AbortController timeout
+  const timeoutController = new AbortController();
+  const timeoutId = setTimeout(() => timeoutController.abort(), 60000);
+
+  const abortHandler = () => timeoutController.abort();
+  if (signal) {
+    signal.addEventListener('abort', abortHandler, { once: true });
+  }
+
   let response: Response;
   try {
     response = await fetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
+      signal: timeoutController.signal,
     });
-  } catch (networkErr) {
+  } catch (networkErr: unknown) {
+    if (signal?.aborted) {
+      throw new Error('OCR extraction cancelled by user.');
+    }
+    if (timeoutController.signal.aborted) {
+      throw new Error('Gemini OCR request timed out after 60 seconds. Please try a clearer image or retry.');
+    }
     throw new Error(
       `Network request to Gemini failed: ${networkErr instanceof Error ? networkErr.message : 'unknown error'}. Check your internet connection.`
     );
+  } finally {
+    clearTimeout(timeoutId);
+    if (signal) {
+      signal.removeEventListener('abort', abortHandler);
+    }
   }
 
   if (!response.ok) {
@@ -1478,9 +1670,9 @@ function normalizeOCRResponse(raw: unknown): OCRInvoiceData {
       discount_type: discType,
       discount_percent: discType === 'percent' ? discVal : undefined,
       discount_amount: discType === 'amount' ? discVal : undefined,
-      tax_rate: safeNum(it.gst_rate ?? it.tax_rate) || undefined,
+      tax_rate: safeNumOrUndefined(it.gst_rate ?? it.tax_rate),
       total,
-      confidence: safeNum(it.confidence) || undefined,
+      confidence: safeNumOrUndefined(it.confidence),
     };
   });
 
@@ -1512,7 +1704,7 @@ function normalizeOCRResponse(raw: unknown): OCRInvoiceData {
       email: safeStr(supplier.email || root.supplier_email) || undefined,
       phone: safeStr(supplier.phone || root.supplier_phone) || undefined,
       address: safeStr(supplier.address || root.supplier_address) || undefined,
-      confidence: safeNum(supplier.confidence || root.supplier_confidence) || undefined,
+      confidence: safeNumOrUndefined(supplier.confidence || root.supplier_confidence),
     },
     items: items.length ? items : [{ description: '', quantity: 1, unit_price: 0, total: 0 }],
     subtotal: safeNum(root.subtotal ?? root.taxable_subtotal),
@@ -1521,22 +1713,22 @@ function normalizeOCRResponse(raw: unknown): OCRInvoiceData {
     grand_total: safeNum(root.grand_total ?? root.total_amount ?? root.total),
     currency: safeStr(root.currency || 'INR'),
     notes: safeStr(root.notes) || undefined,
-    overall_confidence: safeNum(root.total_confidence ?? root.confidence) || undefined,
+    overall_confidence: safeNumOrUndefined(root.total_confidence ?? root.confidence),
     is_interstate: typeof root.is_interstate === 'boolean' ? (root.is_interstate as boolean) : undefined,
 
-    // enhanced bill-format fields
-    packing_charges: safeNum(root.packing_charges) || undefined,
-    packing_tax: safeNum(root.packing_tax) || undefined,
+    // enhanced bill-format fields — safeNumOrUndefined ensures 0 is not collapsed to undefined
+    packing_charges: safeNumOrUndefined(root.packing_charges),
+    packing_tax: safeNumOrUndefined(root.packing_tax),
     packing_apply_type: packApply,
-    tcs_percent: safeNum(root.tcs_percent) || undefined,
-    tcs_amount: safeNum(root.tcs_amount) || undefined,
-    round_off: typeof root.round_off === 'number' ? (root.round_off as number) : (safeNum(root.round_off) || undefined),
+    tcs_percent: safeNumOrUndefined(root.tcs_percent),
+    tcs_amount: safeNumOrUndefined(root.tcs_amount),
+    round_off: safeNumOrUndefined(root.round_off),
     bill_discount_type: billDiscType,
-    bill_discount_value: safeNum(root.bill_discount_value) || undefined,
+    bill_discount_value: safeNumOrUndefined(root.bill_discount_value),
     bill_discount_apply_type: billDiscApply,
-    cgst_total: safeNum(root.total_cgst) || undefined,
-    sgst_total: safeNum(root.total_sgst) || undefined,
-    igst_total: safeNum(root.total_igst) || undefined,
+    cgst_total: safeNumOrUndefined(root.total_cgst),
+    sgst_total: safeNumOrUndefined(root.total_sgst),
+    igst_total: safeNumOrUndefined(root.total_igst),
   };
 }
 
@@ -1596,6 +1788,17 @@ const PurchaseImportModal = memo(({ isOpen, onClose, onImported }: ImportModalPr
   const [loadingCompanies, setLoadingCompanies] = useState(false);
   const [loadingBranches, setLoadingBranches] = useState(false);
 
+  const [previewPage, setPreviewPage] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isImporting) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isImporting, onClose]);
+
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
@@ -1620,7 +1823,7 @@ const PurchaseImportModal = memo(({ isOpen, onClose, onImported }: ImportModalPr
       setParsedRows([]); setFileName(''); setError(null);
       setImportProgress({ current: 0, total: 0 });
       setCompanies([]); setBranches([]); setSuppliers([]);
-      setDefaultCompanyId(''); setDefaultBranchId('');
+      setDefaultCompanyId(''); setDefaultBranchId(''); setPreviewPage(0);
     }
   }, [isOpen]);
 
@@ -1641,7 +1844,7 @@ const PurchaseImportModal = memo(({ isOpen, onClose, onImported }: ImportModalPr
   }, [defaultCompanyId]);
 
   const handleFile = useCallback((file: File) => {
-    setError(null); setParsedRows([]); setFileName(file.name);
+    setError(null); setParsedRows([]); setFileName(file.name); setPreviewPage(0);
     const extension = file.name.split('.').pop()?.toLowerCase();
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -1666,7 +1869,21 @@ const PurchaseImportModal = memo(({ isOpen, onClose, onImported }: ImportModalPr
 
   const downloadTemplate = (type: 'csv' | 'json') => {
     if (type === 'csv') {
-      const csvContent = `purchase_number,supplier_id,supplier_name,supplier_email,purchase_date,due_date,grand_total,paid_amount,status,payment_status,warehouse,company_id,branch_id,payment_amount,payment_method,payment_reference,payment_date,payment_notes,payment_direction\nPO-2024-001,1,ABC Supplies,supplier@abc.com,2024-01-15,2024-02-15,1000.00,500.00,Ordered,Partial,Main Warehouse,1,1,500.00,Bank Transfer,REF001,2024-01-15,Partial payment,outward`;
+      const headers = [
+        'purchase_number', 'supplier_id', 'supplier_name', 'supplier_email',
+        'purchase_date', 'due_date', 'grand_total', 'paid_amount', 'status',
+        'payment_status', 'warehouse', 'company_id', 'branch_id',
+        'payment_amount', 'payment_method', 'payment_reference', 'payment_date',
+        'payment_notes', 'payment_direction'
+      ];
+      const sampleRow = [
+        'PO-2024-001', '1', 'ABC Supplies', 'supplier@abc.com',
+        '2024-01-15', '2024-02-15', '1000.00', '500.00', 'Ordered',
+        'Partial', 'Main Warehouse', '1', '1',
+        '500.00', 'Bank Transfer', 'REF001', '2024-01-15',
+        'Partial payment', 'outward'
+      ];
+      const csvContent = headers.map(escapeCsvField).join(',') + '\n' + sampleRow.map(escapeCsvField).join(',');
       const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1769,8 +1986,11 @@ const PurchaseImportModal = memo(({ isOpen, onClose, onImported }: ImportModalPr
 
   if (!isOpen) return null;
 
+  const totalPages = Math.ceil(parsedRows.length / 10);
+  const currentPreviewRows = parsedRows.slice(previewPage * 10, (previewPage + 1) * 10);
+
   return (
-    <div className="fixed inset-0 z-[100] overflow-y-auto">
+    <div className="fixed inset-0 z-[100] overflow-y-auto" role="dialog" aria-modal="true" tabIndex={-1}>
       <div className="flex min-h-full items-center justify-center p-4">
         <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-sm" onClick={onClose} />
         <div className="animate-fadeIn relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
@@ -1845,27 +2065,50 @@ const PurchaseImportModal = memo(({ isOpen, onClose, onImported }: ImportModalPr
           )}
 
           {parsedRows.length > 0 && (
-            <div className="mb-4 max-h-64 overflow-auto rounded-xl border border-slate-200">
-              <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-slate-50">
-                  <tr>
-                    {Object.keys(parsedRows[0]).slice(0, 8).map((key) => (
-                      <th key={key} className="px-2 py-2 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">{key}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {parsedRows.slice(0, 10).map((row, idx) => (
-                    <tr key={idx} className="border-t border-slate-100">
-                      {Object.values(row).slice(0, 8).map((value, i) => (
-                        <td key={i} className="max-w-[150px] truncate px-2 py-1.5 text-xs">
-                          {typeof value === 'object' ? JSON.stringify(value) : String(value)}
-                        </td>
+            <div className="mb-4 space-y-2">
+              <div className="max-h-64 overflow-auto rounded-xl border border-slate-200">
+                <table className="w-full text-sm">
+                  <thead className="sticky top-0 bg-slate-50">
+                    <tr>
+                      {Object.keys(parsedRows[0]).slice(0, 8).map((key) => (
+                        <th key={key} className="px-2 py-2 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">{key}</th>
                       ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {currentPreviewRows.map((row, idx) => (
+                      <tr key={idx} className="border-t border-slate-100">
+                        {Object.values(row).slice(0, 8).map((value, i) => (
+                          <td key={i} className="max-w-[150px] truncate px-2 py-1.5 text-xs">
+                            {typeof value === 'object' ? JSON.stringify(value) : String(value)}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {totalPages > 1 && (
+                <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+                  <span>Page {previewPage + 1} of {totalPages} ({parsedRows.length} rows total)</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={previewPage === 0}
+                      onClick={() => setPreviewPage((p) => Math.max(0, p - 1))}
+                      className="rounded border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 disabled:opacity-40">
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={previewPage >= totalPages - 1}
+                      onClick={() => setPreviewPage((p) => Math.min(totalPages - 1, p + 1))}
+                      className="rounded border border-slate-200 px-2 py-1 text-slate-600 hover:bg-slate-50 disabled:opacity-40">
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1910,9 +2153,11 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const [step, setStep] = useState<OCRStep>('upload');
   const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [ocrLoading, setOcrLoading] = useState(false);
   const [ocrError, setOcrError] = useState<OCRErrorInfo | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -1951,8 +2196,18 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitDiagnostics, setSubmitDiagnostics] = useState<Record<string, unknown> | null>(null);
 
+  const cancelOCR = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setOcrLoading(false);
+  }, []);
+
   const resetAll = useCallback(() => {
+    cancelOCR();
     setStep('upload'); setFile(null); setOcrLoading(false); setOcrError(null); setDragOver(false);
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); setPreviewUrl(null); }
     setExtracted(null); setSupplierMode('new'); setMatchedSupplierId(null); setItems([]); setPayments([]);
     setCompanyId(''); setBranchId(''); setPurchaseStatus('Ordered'); setWarehouse(''); setSubmitting(false);
     setGeneralDiscountType('percent'); setGeneralDiscountPercent(0); setGeneralDiscountAmountInput(0);
@@ -1961,14 +2216,13 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
     setSubmitError(null); setSubmitDiagnostics(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (cameraInputRef.current) cameraInputRef.current.value = '';
-  }, []);
+  }, [cancelOCR, previewUrl]);
 
   useEffect(() => {
     if (!isOpen) { const t = window.setTimeout(resetAll, 200); return () => window.clearTimeout(t); }
   }, [isOpen, resetAll]);
 
-  useEffect(() => {
-    if (!isOpen) return;
+  const refreshConfig = useCallback(() => {
     const { apiKey, model, source, authKind } = readGeminiConfig();
     setGeminiModel(model);
     setGeminiSource(source);
@@ -1977,7 +2231,7 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
       setEnvWarning('Gemini credential not found. Open Settings → AI and paste your Gemini API key.');
     } else if (authKind === 'unknown') {
       setEnvWarning(
-        `The saved credential (starts with "${apiKey.slice(0, 6)}…") is not a recognized Google API key. ` +
+        `The saved credential is not a recognized Google API key. ` +
         'Gemini API keys look like "AIzaSy…" or "AQ.Ab8RN6…". Please replace it in Settings → AI.'
       );
     } else if (authKind === 'oauth') {
@@ -1988,7 +2242,29 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
     } else {
       setEnvWarning(null);
     }
-  }, [isOpen]);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    refreshConfig();
+    window.addEventListener('storage', refreshConfig);
+    return () => window.removeEventListener('storage', refreshConfig);
+  }, [isOpen, refreshConfig]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !submitting) {
+        if (ocrLoading) {
+          cancelOCR();
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, submitting, ocrLoading, cancelOCR, onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -2018,25 +2294,32 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
     return () => { active = false; };
   }, [companyId]);
 
-  /** Apply extracted bill-level fields to wizard state */
+  /** Apply extracted bill-level fields to wizard state with full reset of prior values */
   const hydrateFromExtracted = useCallback((data: OCRInvoiceData) => {
     // Packing
-    if (typeof data.packing_charges === 'number' && data.packing_charges > 0) {
-      setPackingCharges(data.packing_charges);
-    }
-    if (data.packing_apply_type) setPackingApplyType(data.packing_apply_type);
+    setPackingCharges(typeof data.packing_charges === 'number' ? Math.max(0, data.packing_charges) : 0);
+    setPackingApplyType(data.packing_apply_type || 'after_tax');
 
     // TCS
-    if (typeof data.tcs_percent === 'number' && data.tcs_percent > 0) setTcsPercent(data.tcs_percent);
+    setTcsPercent(typeof data.tcs_percent === 'number' ? Math.max(0, data.tcs_percent) : 0);
 
     // Bill discount
-    if (typeof data.bill_discount_value === 'number' && data.bill_discount_value > 0) {
+    if (typeof data.bill_discount_value === 'number') {
       const t = data.bill_discount_type || (data.bill_discount_value <= 100 ? 'percent' : 'amount');
       setGeneralDiscountType(t);
-      if (t === 'percent') setGeneralDiscountPercent(data.bill_discount_value);
-      else setGeneralDiscountAmountInput(data.bill_discount_value);
+      if (t === 'percent') {
+        setGeneralDiscountPercent(data.bill_discount_value);
+        setGeneralDiscountAmountInput(0);
+      } else {
+        setGeneralDiscountAmountInput(data.bill_discount_value);
+        setGeneralDiscountPercent(0);
+      }
+    } else {
+      setGeneralDiscountType('percent');
+      setGeneralDiscountPercent(0);
+      setGeneralDiscountAmountInput(0);
     }
-    if (data.bill_discount_apply_type) setGeneralDiscountApplyType(data.bill_discount_apply_type);
+    setGeneralDiscountApplyType(data.bill_discount_apply_type || 'before_tax');
 
     // Round-off
     setAutoRoundOff(true);
@@ -2046,6 +2329,12 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
     setOcrLoading(true);
     setOcrError(null);
 
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
     const configured = readGeminiConfig().model;
     const candidates = modelOverride
       ? [modelOverride]
@@ -2054,8 +2343,10 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
     let lastError: unknown = null;
 
     for (const model of candidates) {
+      if (abortController.signal.aborted) break;
       try {
-        const data = await extractWithGemini(f, model);
+        const data = await extractWithGemini(f, model, abortController.signal);
+        if (abortController.signal.aborted) return;
 
         setExtracted(data);
 
@@ -2073,7 +2364,6 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
           } else if (it.discount_type === 'percent') {
             discType = 'percent'; discPct = it.discount_percent ?? it.discount ?? 0;
           } else if (typeof it.discount === 'number' && it.discount > 0) {
-            // Heuristic: <=100 and not a currency-looking number → percent
             if (it.discount <= 100) { discType = 'percent'; discPct = it.discount; }
             else { discType = 'amount'; discAmt = it.discount; }
           }
@@ -2103,7 +2393,11 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
         showSuccess('Scan complete', `Extracted ${data.items.length} line item(s) via ${model}.`);
         setOcrLoading(false);
         return;
-      } catch (err) {
+      } catch (err: unknown) {
+        if (abortController.signal.aborted) {
+          setOcrLoading(false);
+          return;
+        }
         lastError = err;
         const info = classifyOCRError(err);
 
@@ -2112,18 +2406,33 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
           setOcrLoading(false);
           return;
         }
-        await sleep(150);
+        // Spaced retry backoff to avoid quota burns
+        await sleep(500);
       }
     }
 
-    setOcrError(classifyOCRError(lastError));
-    setOcrLoading(false);
+    if (!abortController.signal.aborted) {
+      setOcrError(classifyOCRError(lastError));
+      setOcrLoading(false);
+    }
   }, [showSuccess, hydrateFromExtracted]);
 
   const handleFile = useCallback((f: File) => {
     if (!f) return;
     if (f.size > OCR_MAX_BYTES) { showError('File too large', 'Maximum size is 10 MB.'); return; }
+    const lower = f.name.toLowerCase();
+    const isImage = f.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp)$/i.test(lower);
+    const isPdf = f.type === 'application/pdf' || lower.endsWith('.pdf');
+    if (!isImage && !isPdf) {
+      showError('Unsupported file', 'Please upload a PNG, JPG, WEBP, or PDF invoice.');
+      return;
+    }
     setFile(f);
+    if (isImage) {
+      setPreviewUrl(URL.createObjectURL(f));
+    } else {
+      setPreviewUrl(null);
+    }
     void runOCR(f);
   }, [runOCR, showError]);
 
@@ -2225,6 +2534,8 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
   useEffect(() => {
     if (!extracted) return;
     if (products.length === 0) return;
+    const aliasesToRemember: Array<{ description: string; hsn?: string; unit?: string; productId: number }> = [];
+
     setItems((prev) => prev.map((draft) => {
       const it = extracted.items.find((x) => x.description === draft.description) || {
         description: draft.description,
@@ -2255,7 +2566,9 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
         if (!best || score > best.score) best = { id: p.id, name: p.name, score };
       }
       const matched = best && best.score >= 40 ? best : null;
-      if (matched && it.description) rememberProductAlias(it.description, it.hsn_sac, it.unit, matched.id);
+      if (matched && it.description) {
+        aliasesToRemember.push({ description: it.description, hsn: it.hsn_sac, unit: it.unit, productId: matched.id });
+      }
 
       return {
         ...draft,
@@ -2264,6 +2577,10 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
         matched_product_name: matched ? matched.name : null,
       };
     }));
+
+    for (const a of aliasesToRemember) {
+      rememberProductAlias(a.description, a.hsn, a.unit, a.productId);
+    }
   }, [extracted, products]);
 
   const itemSubtotal = useMemo(
@@ -2587,7 +2904,7 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
   const createResult = submitDiagnostics?.createResult as { verified?: boolean; success?: boolean } | undefined;
 
   return (
-    <div className="fixed inset-0 z-[100] overflow-y-auto">
+    <div className="fixed inset-0 z-[100] overflow-y-auto" role="dialog" aria-modal="true" tabIndex={-1}>
       <div className="flex min-h-full items-start justify-center p-3 sm:p-6">
         <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm" onClick={onClose} />
         <div className="animate-fadeIn relative w-full max-w-6xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
@@ -2620,7 +2937,7 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
           )}
 
           <div className="border-b border-slate-100 bg-slate-50/60 px-5 py-3 sm:px-6">
-            <ol className="flex items-center gap-1 sm:gap-2">
+            <ol className="flex items-center gap-1 sm:gap-2" aria-label="OCR Wizard Steps" aria-live="polite">
               {OCR_STEPS.map((s, idx) => {
                 const isActive = idx === stepIndex;
                 const isDone = idx < stepIndex;
@@ -2674,6 +2991,11 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
                       <FiCamera size={15} /> Use camera
                     </button>
                   </div>
+                  {previewUrl && (
+                    <div className="mx-auto mt-4 max-w-xs overflow-hidden rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
+                      <img src={previewUrl} alt="Uploaded invoice preview" className="mx-auto max-h-36 w-auto rounded-lg object-contain" />
+                    </div>
+                  )}
                   {file && (
                     <div className="mx-auto mt-4 flex max-w-sm items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-xs">
                       <span className="truncate font-medium text-slate-700">{file.name}</span>
@@ -2683,13 +3005,21 @@ const PurchaseOCRModal = memo(({ isOpen, onClose, onImported }: PurchaseOCRModal
                 </div>
 
                 {ocrLoading && (
-                  <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4">
-                    <div className="flex items-center gap-3">
-                      <FiZap className="animate-pulse text-indigo-600" size={18} />
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-indigo-900">Gemini is reading your invoice…</p>
-                        <p className="text-xs text-indigo-700/80">Extracting line items, GST, packing, discounts &amp; round-off.</p>
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50 p-4" aria-live="polite">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <FiZap className="animate-pulse text-indigo-600" size={18} />
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-indigo-900">Gemini is reading your invoice…</p>
+                          <p className="text-xs text-indigo-700/80">Extracting line items, GST, packing, discounts &amp; round-off.</p>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={cancelOCR}
+                        className="shrink-0 rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 shadow-sm transition hover:bg-indigo-100">
+                        Cancel Scan
+                      </button>
                     </div>
                     <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-indigo-100">
                       <div className="h-full w-1/2 animate-pulse rounded-full bg-indigo-500" />
@@ -3778,6 +4108,9 @@ const PurchaseDetailPanel = memo(({
       </div>
 
       <div className="grid grid-cols-2 gap-2 pt-1">
+        <Link to={`/purchases/${purchase.id}`} className="col-span-2 flex h-9 items-center justify-center rounded-xl bg-indigo-600 text-xs font-semibold text-white transition hover:bg-indigo-700 shadow-sm">
+          <FiEye className="mr-1.5" size={13} /> Open Full Purchase Page →
+        </Link>
         <Button size="sm" className="h-9 rounded-xl bg-slate-900 text-xs hover:bg-slate-800" onClick={onEdit}>
           <FiEdit className="mr-1.5" size={13} /> Edit
         </Button>
@@ -3877,8 +4210,39 @@ export function PurchasePage() {
     return () => { active = false; };
   }, []);
 
+  const selectedFy = useFyStore((s) => s.selectedFy);
   const { data: purchases, loading, error, refresh } =
-    useApiCache<PurchaseInvoice[]>('purchase-invoices', () => apiClient.getPurchaseInvoices({ per_page: 500 }));
+    useApiCache<PurchaseInvoice[]>(`purchase-invoices-${selectedFy}`, () => apiClient.getPurchaseInvoices({ per_page: 500, financial_year: selectedFy !== 'All Time' ? selectedFy : undefined }));
+
+  const [sortBy, setSortBy] = useState<'purchase_number' | 'purchase_date' | 'grand_total' | 'id'>('purchase_date');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [rowsPerPage, setRowsPerPage] = useState<number>(15);
+
+  const handleSort = (field: 'purchase_number' | 'purchase_date' | 'grand_total' | 'id') => {
+    if (sortBy === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortDir('desc');
+    }
+  };
+
+  const sortIcon = (field: string) => {
+    if (sortBy !== field) return null;
+    return <span className="ml-1 text-[10px] text-indigo-600 font-bold">{sortDir === 'asc' ? '▲' : '▼'}</span>;
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>('[data-purchase-search]')?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   const filteredPurchases = useMemo(() => {
     if (!purchases) return [];
@@ -3924,32 +4288,50 @@ export function PurchasePage() {
     }
 
     filtered.sort((a, b) => {
-      const da = normalizeDateInput(a.purchase_date) || '';
-      const db = normalizeDateInput(b.purchase_date) || '';
-      if (da !== db) return db.localeCompare(da);
-      return (b.id ?? 0) - (a.id ?? 0);
+      let cmp = 0;
+      if (sortBy === 'purchase_number') {
+        cmp = String(a.purchase_number || '').localeCompare(String(b.purchase_number || ''));
+      } else if (sortBy === 'grand_total') {
+        cmp = safeNum(a.grand_total) - safeNum(b.grand_total);
+      } else {
+        const da = normalizeDateInput(a.purchase_date) || '';
+        const db = normalizeDateInput(b.purchase_date) || '';
+        cmp = da.localeCompare(db);
+      }
+      if (cmp === 0) cmp = (a.id ?? 0) - (b.id ?? 0);
+      return sortDir === 'asc' ? cmp : -cmp;
     });
 
     return filtered;
-  }, [purchases, search, filterStatus, filterPaymentStatus, filterCompanyId, filterDateFrom, filterDateTo]);
+  }, [purchases, search, filterStatus, filterPaymentStatus, filterCompanyId, filterDateFrom, filterDateTo, sortBy, sortDir]);
 
   const summary = useMemo(() => {
     const rows = filteredPurchases;
     const totalAmount = rows.reduce((s, p) => s + safeNum(p.grand_total), 0);
     const paidAmount = rows.reduce((s, p) => s + safeNum(p.paid_amount), 0);
-    return { total: rows.length, totalAmount, paidAmount, outstanding: totalAmount - paidAmount };
+    const taxAmount = rows.reduce((s, p) => s + safeNum(p.tax_amount), 0);
+    const overdueCount = rows.filter((p) => String(p.payment_status).toLowerCase() === 'overdue').length;
+    const partialCount = rows.filter((p) => String(p.payment_status).toLowerCase() === 'partial').length;
+    return {
+      total: rows.length,
+      totalAmount,
+      paidAmount,
+      outstanding: totalAmount - paidAmount,
+      taxAmount,
+      overdueCount,
+      partialCount,
+    };
   }, [filteredPurchases]);
 
   const [currentPage, setCurrentPage] = useState(1);
-  const rowsPerPage = 15;
   const totalPages = Math.max(1, Math.ceil(filteredPurchases.length / rowsPerPage));
   const paginatedPurchases = useMemo(() => {
     const start = (currentPage - 1) * rowsPerPage;
     return filteredPurchases.slice(start, start + rowsPerPage);
-  }, [filteredPurchases, currentPage]);
+  }, [filteredPurchases, currentPage, rowsPerPage]);
 
-  useEffect(() => { setCurrentPage(1); }, [search, filterStatus, filterPaymentStatus, filterCompanyId, filterDateFrom, filterDateTo]);
-  useEffect(() => { setSelectedIds([]); }, [search, filterStatus, filterPaymentStatus, filterCompanyId, filterDateFrom, filterDateTo, currentPage]);
+  useEffect(() => { setCurrentPage(1); }, [search, filterStatus, filterPaymentStatus, filterCompanyId, filterDateFrom, filterDateTo, rowsPerPage]);
+  useEffect(() => { setSelectedIds([]); }, [search, filterStatus, filterPaymentStatus, filterCompanyId, filterDateFrom, filterDateTo, currentPage, rowsPerPage]);
 
   const handlePrint = useCallback((invoice: PurchaseInvoice) => {
     setPrintInvoice(invoice); printTriggered.current = false;
@@ -4176,15 +4558,18 @@ export function PurchasePage() {
 
       <div className="min-h-full bg-gradient-to-b from-slate-50 via-slate-50 to-slate-100/60">
         <div className="mx-auto w-full max-w-[1900px] space-y-5 p-3 sm:p-4 lg:space-y-6 lg:p-6">
-          <section className="relative overflow-hidden rounded-2xl border border-slate-800/10 bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 px-5 py-6 shadow-[0_20px_40px_-20px_rgba(15,23,42,0.45)] sm:px-7 lg:px-8">
+          {/* ── Hero header ── */}
+          <section className="relative overflow-hidden rounded-2xl md:rounded-3xl border border-slate-800/10 bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 p-6 md:p-8 text-white shadow-xl">
             <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-indigo-500/20 blur-3xl" />
             <div className="relative flex flex-col gap-5 xl:flex-row xl:items-center xl:justify-between">
               <div className="min-w-0">
-                <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-cyan-200 backdrop-blur">
-                  <FiPackage size={12} /> Finance · Purchases
+                <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-cyan-200 backdrop-blur">
+                  <FiPackage size={13} /> Finance · Purchases
                 </div>
-                <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl lg:text-[32px]">Purchase workspace</h1>
-                <p className="mt-1.5 max-w-2xl text-sm text-slate-300">Track supplier invoices, payments and outstanding balances in one place.</p>
+                <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl lg:text-[32px]">Purchases</h1>
+                <p className="mt-1.5 max-w-2xl text-sm text-slate-300">
+                  Search, filter, and manage every purchase order and vendor invoice across companies and branches.
+                </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="outline" onClick={handleExport}
@@ -4207,161 +4592,247 @@ export function PurchasePage() {
             </div>
           </section>
 
-          <section className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
+          {/* ── KPI row ── */}
+          <section className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-5">
             {purchases ? (
               <>
-                <StatCard icon={FiPackage} label="Total purchases" value={summary.total.toLocaleString('en-IN')} accent="indigo" />
-                <StatCard icon={FiTrendingUp} label="Total amount" value={summary.totalAmount.toFixed(2)} prefix="₹" accent="violet" />
-                <StatCard icon={FiCheckCircle} label="Paid" value={summary.paidAmount.toFixed(2)} prefix="₹" accent="emerald" />
-                <StatCard icon={FiTrendingDown} label="Outstanding" value={summary.outstanding.toFixed(2)} prefix="₹" accent="rose" />
+                <StatCard icon={FiPackage} label="Purchases" value={summary.total.toLocaleString('en-IN')} accent="indigo"
+                  hint={summary.overdueCount > 0 ? `${summary.overdueCount} overdue` : activeFilterCount > 0 ? `${filteredPurchases.length} filtered` : `${summary.total} total orders`}
+                  updating={loading} />
+                <StatCard icon={FiTrendingUp} label="Purchases value" value={formatCurrency(summary.totalAmount)} accent="violet"
+                  hint="Total purchase volume" updating={loading} />
+                <StatCard icon={FiCheckCircle} label="Paid" value={formatCurrency(summary.paidAmount)} accent="emerald"
+                  hint="Settled to suppliers" updating={loading} />
+                <StatCard icon={FiClock} label="Outstanding" value={formatCurrency(summary.outstanding)} accent="rose"
+                  hint={summary.partialCount > 0 ? `${summary.partialCount} partial payments` : 'Payable balance'} updating={loading} />
+                <StatCard icon={FiPercent} label="Tax (ITC)" value={formatCurrency(summary.taxAmount)} accent="amber"
+                  hint="Input tax credit" updating={loading} />
               </>
-            ) : (Array.from({ length: 4 }).map((_, i) => <StatCardSkeleton key={i} />))}
+            ) : (Array.from({ length: 5 }).map((_, i) => <StatCardSkeleton key={i} />))}
           </section>
 
-          <Card className="overflow-hidden rounded-2xl border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
-            <CardHeader className="flex flex-row items-center justify-between gap-3 border-b border-slate-100 bg-white px-4 py-3.5 sm:px-5">
-              <button
-                type="button"
-                onClick={() => setFiltersExpanded((v) => !v)}
-                aria-expanded={filtersExpanded}
-                aria-controls="purchase-filters-panel"
-                className="flex flex-1 items-center gap-2.5 text-left transition hover:opacity-90"
-              >
-                <div className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-indigo-500/10">
-                  <FiFilter size={14} />
-                </div>
-                <div className="min-w-0">
-                  <CardTitle className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                    Filters
-                    {activeFilterCount > 0 && (
-                      <span className="inline-flex items-center rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                        {activeFilterCount}
-                      </span>
-                    )}
-                  </CardTitle>
-                  <CardDescription className="truncate text-[11px] text-slate-500">
-                    {filtersExpanded
-                      ? (activeFilterCount > 0 ? `${activeFilterCount} active filter${activeFilterCount > 1 ? 's' : ''}` : 'Refine purchases by scope, payment and date')
-                      : 'Tap to refine purchases'}
-                  </CardDescription>
-                </div>
-                <FiChevronDown
-                  size={16}
-                  className={`ml-auto shrink-0 text-slate-400 transition-transform duration-200 ${filtersExpanded ? 'rotate-180' : ''}`}
+          {/* ── Toolbar: Search + Filters popover + Reset ── */}
+          <section className="rounded-2xl border border-slate-200/80 bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+
+              {/* Search */}
+              <div className="relative flex-1">
+                <FiSearch className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                <Input
+                  data-purchase-search
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  className="h-10 rounded-xl border-slate-200 pl-10 pr-24 shadow-sm focus-visible:ring-4 focus-visible:ring-indigo-500/10"
+                  placeholder="Search purchase, supplier, GSTIN, bill #…"
+                  autoComplete="off"
+                  spellCheck={false}
                 />
-              </button>
-              {activeFilterCount > 0 && (
+                {searchInput ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchInput('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    <FiX size={14} />
+                  </button>
+                ) : (
+                  <span className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-400 md:flex">
+                    ⌘K
+                  </span>
+                )}
+              </div>
+
+              {/* Filters button + popover */}
+              <div className="relative z-30">
                 <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-9 shrink-0 rounded-lg text-slate-500 hover:text-slate-800"
-                  onClick={(e) => { e.stopPropagation(); clearFilters(); }}
+                  variant="outline"
+                  onClick={() => setFiltersOpen((v) => !v)}
+                  aria-expanded={filtersOpen}
+                  className={`h-10 w-full gap-2 rounded-xl text-sm font-semibold transition sm:w-auto ${
+                    filtersOpen || activeFilterCount > 0
+                      ? 'border-indigo-300 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
                 >
-                  <FiX className="mr-1.5" size={14} /> Reset
+                  <FiFilter size={15} />
+                  <span>Filters</span>
+                  {activeFilterCount > 0 && (
+                    <span className="grid h-5 min-w-[1.25rem] place-items-center rounded-full bg-indigo-600 px-1.5 text-[10px] font-bold text-white">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                  <FiChevronDown className={`transition-transform duration-200 ${filtersOpen ? 'rotate-180' : ''}`} size={14} />
+                </Button>
+
+                {filtersOpen && (
+                  <div className="absolute right-0 top-full z-40 mt-2 w-[min(560px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/10">
+
+                    {/* Popover header */}
+                    <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <div className="grid h-7 w-7 place-items-center rounded-lg bg-indigo-50 text-indigo-600">
+                          <FiFilter size={14} />
+                        </div>
+                        <div>
+                          <p className="text-xs font-bold text-slate-800">Reporting Filters</p>
+                          <p className="text-[10px] text-slate-500">
+                            {activeFilterCount > 0 ? `${activeFilterCount} active` : 'No filters applied'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        {activeFilterCount > 0 && (
+                          <button onClick={clearFilters}
+                            className="rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-600 transition hover:bg-rose-50">
+                            Reset all
+                          </button>
+                        )}
+                        <button onClick={() => setFiltersOpen(false)} aria-label="Close filters"
+                          className="grid h-7 w-7 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">
+                          <FiX size={14} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Popover body */}
+                    <div className="max-h-[70vh] space-y-4 overflow-y-auto p-4">
+
+                      {/* Company filter */}
+                      <div>
+                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Company</label>
+                        <NativeSelect
+                          value={filterCompanyId !== undefined ? String(filterCompanyId) : 'all'}
+                          onChange={(val) => setFilterCompanyId(val === 'all' ? undefined : Number(val))}
+                          ariaLabel="Company"
+                          options={[
+                            { value: 'all', label: 'All companies' },
+                            ...companies.map((c) => ({ value: String(c.id), label: c.name })),
+                          ]}
+                        />
+                      </div>
+
+                      {/* Status / Payment state */}
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Purchase status</label>
+                          <NativeSelect
+                            value={filterStatus}
+                            onChange={(value) => setFilterStatus(value)}
+                            ariaLabel="Purchase status"
+                            options={STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Payment state</label>
+                          <NativeSelect
+                            value={filterPaymentStatus}
+                            onChange={(value) => setFilterPaymentStatus(value)}
+                            ariaLabel="Payment state"
+                            options={PAYMENT_STATUS_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Date range */}
+                      <div>
+                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Purchase date range</label>
+                        <div className="flex items-center gap-2">
+                          <Input type="date" aria-label="Purchase date from" value={filterDateFrom}
+                            onChange={(event) => handleFromDateChange(event.target.value)}
+                            className="h-10 rounded-xl border-slate-200 shadow-sm focus-visible:ring-4 focus-visible:ring-indigo-500/10" />
+                          <span className="text-xs text-slate-400">to</span>
+                          <Input type="date" aria-label="Purchase date to" value={filterDateTo} min={filterDateFrom || undefined}
+                            onChange={(event) => handleToDateChange(event.target.value)}
+                            className="h-10 rounded-xl border-slate-200 shadow-sm focus-visible:ring-4 focus-visible:ring-indigo-500/10" />
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          {([
+                            { key: 'today', label: 'Today' },
+                            { key: '7d', label: '7 days' },
+                            { key: '30d', label: '30 days' },
+                            { key: 'month', label: 'This month' },
+                            { key: 'all', label: 'All time' },
+                          ] as const).map((preset) => {
+                            const active = datePreset === preset.key;
+                            return (
+                              <button key={preset.key} type="button" onClick={() => applyDatePreset(preset.key)}
+                                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                  active ? 'bg-slate-900 text-white shadow-sm' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                }`}>
+                                {preset.key === 'today' && <FiCalendar size={12} />}
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Active chips */}
+                      {activeFilterCount > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
+                          <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Active:</span>
+                          {filterCompanyId !== undefined && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                              <FiHome size={12} /> {companies.find((c) => c.id === filterCompanyId)?.name || `Company #${filterCompanyId}`}
+                            </span>
+                          )}
+                          {filterStatus !== 'all' && (
+                            <span className="inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                              Status: {filterStatus}
+                            </span>
+                          )}
+                          {filterPaymentStatus !== 'all' && (
+                            <span className="inline-flex items-center rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              Payment: {filterPaymentStatus}
+                            </span>
+                          )}
+                          {(filterDateFrom || filterDateTo) && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                              <FiCalendar size={12} />
+                              {filterDateFrom || '…'} → {filterDateTo || '…'}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Popover footer */}
+                    <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-4 py-2.5">
+                      <p className="text-[11px] text-slate-500">
+                        {filteredPurchases.length.toLocaleString('en-IN')} matching record{filteredPurchases.length === 1 ? '' : 's'}
+                      </p>
+                      <button onClick={() => setFiltersOpen(false)}
+                        className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-slate-800">
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Reset */}
+              {activeFilterCount > 0 && (
+                <Button variant="ghost" onClick={clearFilters}
+                  className="h-10 rounded-xl text-sm font-medium text-slate-500 hover:text-slate-800">
+                  <FiX className="mr-1.5" size={14} />
+                  Reset
                 </Button>
               )}
-            </CardHeader>
-
-            <div
-              id="purchase-filters-panel"
-              className={`grid overflow-hidden border-t border-slate-100 bg-white transition-[grid-template-rows,opacity] duration-300 ease-out ${
-                filtersExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] border-t-0 opacity-0'
-              }`}
-            >
-              <div className="min-h-0">
-                <CardContent className="p-4 sm:p-5">
-                  <div className="grid gap-3 lg:grid-cols-12">
-                    <div className="relative lg:col-span-4">
-                      <FiSearch className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                      <Input value={searchInput} onChange={(e) => setSearchInput(e.target.value)}
-                        className="h-10 rounded-xl border-slate-200 pl-10 shadow-sm focus-visible:ring-4 focus-visible:ring-indigo-500/10"
-                        placeholder="Search purchase #, supplier, status…" autoComplete="off" spellCheck={false} />
-                      {searchInput && (
-                        <button type="button" onClick={() => setSearchInput('')}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                          aria-label="Clear search">
-                          <FiX size={16} />
-                        </button>
-                      )}
-                    </div>
-                    <div className="lg:col-span-3">
-                      <div className="relative">
-                        <select aria-label="Company" value={filterCompanyId !== undefined ? String(filterCompanyId) : 'all'}
-                          onChange={(e) => setFilterCompanyId(e.target.value === 'all' ? undefined : Number(e.target.value))}
-                          className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white px-3.5 pr-9 text-sm font-medium text-slate-700 shadow-sm outline-none transition hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10">
-                          <option value="all">All companies</option>
-                          {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                        </select>
-                        <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                      </div>
-                    </div>
-                    <div className="lg:col-span-2">
-                      <div className="relative">
-                        <select aria-label="Purchase status" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}
-                          className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white px-3.5 pr-9 text-sm font-medium text-slate-700 shadow-sm outline-none transition hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10">
-                          {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                        </select>
-                        <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                      </div>
-                    </div>
-                    <div className="lg:col-span-3">
-                      <div className="relative">
-                        <select aria-label="Payment status" value={filterPaymentStatus} onChange={(e) => setFilterPaymentStatus(e.target.value)}
-                          className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white px-3.5 pr-9 text-sm font-medium text-slate-700 shadow-sm outline-none transition hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10">
-                          {PAYMENT_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                        </select>
-                        <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-12">
-                    <div className="flex min-w-0 flex-col gap-2 sm:flex-row lg:col-span-5">
-                      <div className="relative min-w-0 flex-1">
-                        <FiCalendar className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                        <Input type="date" value={filterDateFrom} onChange={(e) => handleFromDateChange(e.target.value)}
-                          className="h-10 rounded-xl border-slate-200 pl-9 shadow-sm focus-visible:ring-4 focus-visible:ring-indigo-500/10" />
-                      </div>
-                      <div className="hidden items-center justify-center px-1 text-slate-300 sm:flex">→</div>
-                      <div className="relative min-w-0 flex-1">
-                        <FiCalendar className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                        <Input type="date" value={filterDateTo} min={filterDateFrom || undefined} onChange={(e) => handleToDateChange(e.target.value)}
-                          className="h-10 rounded-xl border-slate-200 pl-9 shadow-sm focus-visible:ring-4 focus-visible:ring-indigo-500/10" />
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 lg:col-span-7 lg:justify-end">
-                      <div className="flex items-center rounded-xl border border-slate-200 bg-white p-0.5 shadow-sm">
-                        {([
-                          { key: 'today', label: 'Today' },
-                          { key: '7d', label: '7 days' },
-                          { key: '30d', label: '30 days' },
-                          { key: 'month', label: 'This month' },
-                          { key: 'all', label: 'All' },
-                        ] as const).map((preset) => {
-                          const isActive = datePreset === preset.key;
-                          return (
-                            <button key={preset.key} type="button"
-                              onClick={() => applyDatePreset(preset.key)}
-                              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                                isActive ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
-                              }`}>
-                              {preset.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {datePreset === 'custom' && (
-                        <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-indigo-700">
-                          Custom range
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
-              </div>
             </div>
-          </Card>
+          </section>
 
+          {/* Backdrop for popover */}
+          {filtersOpen && (
+            <div
+              className="fixed inset-0 z-20 bg-slate-900/10 backdrop-blur-[1px]"
+              onClick={() => setFiltersOpen(false)}
+              aria-hidden="true"
+            />
+          )}
+
+          {/* ── Bulk action bar ── */}
           {selectedIds.length > 0 && (
             <div className="sticky top-3 z-30 overflow-hidden rounded-2xl border border-slate-200/80 bg-white/90 shadow-lg shadow-slate-900/5 backdrop-blur">
               <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 sm:px-4">
@@ -4381,19 +4852,33 @@ export function PurchasePage() {
             </div>
           )}
 
+          {/* ── Table card ── */}
           <Card className="overflow-hidden rounded-2xl border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
             <CardHeader className="flex flex-col gap-3 border-b border-slate-100 bg-white px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
               <div className="flex items-center gap-2.5">
                 <div className="grid h-8 w-8 place-items-center rounded-lg bg-slate-100 text-slate-600">
-                  <FiPackage size={14} />
+                  <FiPackage size={15} />
                 </div>
                 <div>
-                  <CardTitle className="text-sm font-semibold text-slate-800">Purchase orders</CardTitle>
+                  <CardTitle className="text-sm font-semibold text-slate-800">All purchases</CardTitle>
                   <CardDescription className="text-[11px] text-slate-500">
-                    {loading ? 'Loading purchases…' : `${filteredPurchases.length.toLocaleString('en-IN')} record${filteredPurchases.length === 1 ? '' : 's'}`}
+                    {loading ? 'Loading purchase records…' : `${filteredPurchases.length.toLocaleString('en-IN')} record${filteredPurchases.length === 1 ? '' : 's'}`}
                     {filterDateFrom && filterDateTo && (<> · {formatDate(filterDateFrom)} – {formatDate(filterDateTo)}</>)}
                   </CardDescription>
                 </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Rows</span>
+                <select
+                  value={String(rowsPerPage)}
+                  onChange={(e) => { setRowsPerPage(Number(e.target.value)); setCurrentPage(1); }}
+                  aria-label="Rows per page"
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 outline-none transition focus:border-indigo-400"
+                >
+                  {[15, 25, 50, 100].map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
               </div>
             </CardHeader>
 
@@ -4407,14 +4892,26 @@ export function PurchasePage() {
                         onClick={(event) => event.stopPropagation()}
                         className="h-4 w-4 cursor-pointer rounded border-slate-300 text-indigo-600 focus:ring-indigo-500/30" />
                     </TableHead>
-                    <TableHead><TableHeadLabel>Purchase #</TableHeadLabel></TableHead>
+                    <TableHead>
+                      <TableHeadLabel sortable onClick={() => handleSort('purchase_number')}>
+                        Purchase {sortIcon('purchase_number')}
+                      </TableHeadLabel>
+                    </TableHead>
                     <TableHead><TableHeadLabel>Supplier</TableHeadLabel></TableHead>
-                    <TableHead><TableHeadLabel>Company</TableHeadLabel></TableHead>
-                    <TableHead><TableHeadLabel>Date</TableHeadLabel></TableHead>
-                    <TableHead className="text-right"><TableHeadLabel align="right">Total</TableHeadLabel></TableHead>
+                    <TableHead><TableHeadLabel>Company / Branch</TableHeadLabel></TableHead>
+                    <TableHead className="text-right">
+                      <TableHeadLabel sortable align="right" onClick={() => handleSort('grand_total')}>
+                        Amount {sortIcon('grand_total')}
+                      </TableHeadLabel>
+                    </TableHead>
                     <TableHead className="text-right"><TableHeadLabel align="right">Outstanding</TableHeadLabel></TableHead>
                     <TableHead><TableHeadLabel>Status</TableHeadLabel></TableHead>
                     <TableHead><TableHeadLabel>Payment</TableHeadLabel></TableHead>
+                    <TableHead>
+                      <TableHeadLabel sortable onClick={() => handleSort('purchase_date')}>
+                        Date {sortIcon('purchase_date')}
+                      </TableHeadLabel>
+                    </TableHead>
                     <TableHead className="w-12" />
                   </TableRow>
                 </TableHeader>
@@ -4431,18 +4928,6 @@ export function PurchasePage() {
                   {!loading && paginatedPurchases.map((purchase) => {
                     const outstanding = safeNum(purchase.grand_total) - safeNum(purchase.paid_amount);
                     const selected = selectedIds.includes(purchase.id);
-                    const statusColors: Record<string, string> = {
-                      Draft: 'border-slate-200 bg-slate-50 text-slate-600',
-                      Ordered: 'border-indigo-200/70 bg-indigo-50 text-indigo-700',
-                      Received: 'border-cyan-200/70 bg-cyan-50 text-cyan-700',
-                      Completed: 'border-emerald-200/70 bg-emerald-50 text-emerald-700',
-                      Cancelled: 'border-rose-200/70 bg-rose-50 text-rose-700',
-                    };
-                    const paymentColors: Record<string, string> = {
-                      Paid: 'border-emerald-200/70 bg-emerald-50 text-emerald-700',
-                      Partial: 'border-sky-200/70 bg-sky-50 text-sky-700',
-                      Unpaid: 'border-rose-200/70 bg-rose-50 text-rose-700',
-                    };
                     return (
                       <TableRow key={purchase.id} data-state={selected ? 'selected' : undefined}
                         className={`cursor-pointer border-slate-100 transition-colors hover:bg-slate-50/70 ${selected ? 'bg-indigo-50/40 hover:bg-indigo-50/60' : ''}`}
@@ -4459,47 +4944,61 @@ export function PurchasePage() {
                               className="text-sm font-semibold text-slate-900 transition hover:text-indigo-600">
                               {purchase.purchase_number}
                             </Link>
-                            <p className="mt-0.5 text-[11px] font-medium text-slate-400">#{purchase.id}</p>
+                            <p className="mt-0.5 text-[11px] font-medium text-slate-400">
+                              #{purchase.id}
+                              {purchase.bill_number && ` · Bill: ${purchase.bill_number}`}
+                            </p>
                           </div>
                         </TableCell>
                         <TableCell>
-                          <div className="min-w-[180px]">
-                            <p className="text-sm font-medium text-slate-800">{purchase.supplier?.name || '—'}</p>
-                            {purchase.supplier?.email && <p className="truncate text-[11px] text-slate-500">{purchase.supplier.email}</p>}
+                          <div className="flex items-center gap-2.5 min-w-[190px]">
+                            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-slate-100 text-xs font-bold text-slate-700">
+                              {(purchase.supplier?.name || 'S')[0].toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-slate-800 truncate">{purchase.supplier?.name || 'Walk-in Vendor'}</p>
+                              {purchase.supplier?.email && <p className="truncate text-[11px] text-slate-500">{purchase.supplier.email}</p>}
+                              {(purchase.supplier?.gstin || purchase.supplier?.gst_number) && (
+                                <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-400">
+                                  GSTIN {purchase.supplier.gstin || purchase.supplier.gst_number}
+                                </p>
+                              )}
+                            </div>
                           </div>
                         </TableCell>
                         <TableCell>
-                          <div className="flex min-w-[140px] items-center gap-1.5">
-                            {purchase.company?.name ? (
-                              <>
-                                <span className="grid h-6 w-6 place-items-center rounded-md bg-indigo-50 text-indigo-600">
-                                  <FiHome size={11} />
+                          <div className="min-w-[170px] space-y-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="grid h-5 w-5 place-items-center rounded-md bg-indigo-50 text-indigo-600">
+                                <FiHome size={11} />
+                              </span>
+                              <span className="text-xs font-medium text-slate-700">{purchase.company?.name || 'Main Company'}</span>
+                            </div>
+                            {Boolean(purchase.branch) && (
+                              <div className="flex items-center gap-1.5 pl-0.5">
+                                <span className="text-[11px] text-slate-400">
+                                  {typeof purchase.branch === 'string'
+                                    ? purchase.branch
+                                    : (purchase.branch as { name?: string })?.name || ''}
                                 </span>
-                                <span className="text-sm text-slate-700">{purchase.company.name}</span>
-                              </>
-                            ) : (<span className="text-sm text-slate-400">—</span>)}
+                              </div>
+                            )}
                           </div>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-sm text-slate-600">{formatDate(purchase.purchase_date)}</TableCell>
                         <TableCell className="whitespace-nowrap text-right text-sm font-semibold tabular-nums text-slate-900">
                           {formatCurrency(purchase.grand_total)}
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-right">
                           <span className={`inline-flex items-center rounded-lg px-2 py-1 text-sm font-semibold tabular-nums ${
-                            outstanding > 0 ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-600'
+                            outstanding > 0 ? 'bg-rose-50 text-rose-600 font-bold' : 'bg-emerald-50 text-emerald-600'
                           }`}>
                             {formatCurrency(outstanding)}
                           </span>
                         </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusColors[purchase.status] || 'border-slate-200 bg-slate-50 text-slate-600'}`}>
-                            {purchase.status || '—'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${paymentColors[purchase.payment_status] || 'border-slate-200 bg-slate-50 text-slate-600'}`}>
-                            {purchase.payment_status || '—'}
-                          </Badge>
+                        <TableCell>{purchaseStatusBadge(purchase.status)}</TableCell>
+                        <TableCell>{purchasePaymentBadge(purchase.payment_status)}</TableCell>
+                        <TableCell className="whitespace-nowrap text-sm text-slate-600">
+                          {formatDate(purchase.purchase_date)}
                         </TableCell>
                         <TableCell className="text-right" onClick={(event) => event.stopPropagation()}>
                           <div className="flex items-center justify-end gap-1">
@@ -4540,7 +5039,7 @@ export function PurchasePage() {
             {!loading && totalPages > 1 && (
               <div className="flex flex-col gap-3 border-t border-slate-100 bg-white px-4 py-3.5 sm:px-5 md:flex-row md:items-center md:justify-between">
                 <p className="text-xs text-slate-500 sm:text-[13px]">
-                  Page <span className="font-semibold text-slate-700">{currentPage}</span> of <span className="font-semibold text-slate-700">{totalPages}</span>
+                  Showing <span className="font-semibold text-slate-700">{(currentPage - 1) * rowsPerPage + 1}</span> to <span className="font-semibold text-slate-700">{Math.min(currentPage * rowsPerPage, filteredPurchases.length)}</span> of <span className="font-semibold text-slate-700">{filteredPurchases.length.toLocaleString('en-IN')}</span> matching records
                 </p>
                 <div className="flex items-center justify-between gap-1.5 sm:justify-end">
                   <Button variant="outline" size="icon" className="h-9 w-9 rounded-lg" disabled={currentPage === 1}

@@ -27,6 +27,11 @@ import {
   FiMapPin,
   FiPackage,
   FiSearch,
+  FiPrinter,
+  FiTrash2,
+  FiXCircle,
+  FiClock,
+  FiFileText,
 } from 'react-icons/fi';
 import deliveryService, { DeliveryTrip, DeliveryVehicle, DeliveryDriver } from '../../services/deliveryService';
 import { useNotification } from '../../components/NotificationContext';
@@ -287,6 +292,9 @@ export const TripManagementPage: React.FC = () => {
   const canView = isSuperAdmin || can('view deliveries');
   const canDispatch = isSuperAdmin || can('edit deliveries') || can('dispatch trips');
   const canClose = isSuperAdmin || can('edit deliveries') || can('close trips');
+  const canCancel = isSuperAdmin || can('edit deliveries') || can('delivery.trips.cancel') || can('cancel trips') || can('delivery.trips.create');
+  const canReschedule = isSuperAdmin || can('edit deliveries') || can('delivery.trips.update') || can('delivery.trips.create');
+  const canManageStops = isSuperAdmin || can('delivery.routes.manage') || can('edit deliveries') || can('delivery.trips.create');
 
   /* ── List state ── */
   const [trips, setTrips] = useState<DeliveryTrip[]>([]);
@@ -354,6 +362,17 @@ export const TripManagementPage: React.FC = () => {
   const [forceClose, setForceClose] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [actionLoading, setActionLoading] = useState(false);
+  /* ── Cancel & Reschedule & Manifest ── */
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
+  const [rescheduleDate, setRescheduleDate] = useState('');
+  const [rescheduleTime, setRescheduleTime] = useState('');
+  const [rescheduleRemarks, setRescheduleRemarks] = useState('');
+  const [syncOrderDates, setSyncOrderDates] = useState(true);
+  const [manifestOpen, setManifestOpen] = useState(false);
+  const [manifestData, setManifestData] = useState<any>(null);
+  const [manifestLoading, setManifestLoading] = useState(false);
 
   /* ── Refs ── */
   const listAbortRef = useRef<AbortController | null>(null);
@@ -498,6 +517,98 @@ export const TripManagementPage: React.FC = () => {
   /* ══════════════════════════════════════════════════════
    * Action modals
    * ══════════════════════════════════════════════════════ */
+
+  const openCancelModal = useCallback(() => {
+    if (!canCancel) {
+      showError('Permission denied', 'You do not have permission to cancel trips.');
+      return;
+    }
+    setCancelReason('');
+    setCancelOpen(true);
+  }, [canCancel, showError]);
+
+  const handleCancelTrip = useCallback(async () => {
+    if (!activeTrip || !canCancel) return;
+    if (!cancelReason.trim()) {
+      showError('Reason required', 'Please provide a reason for cancelling this trip.');
+      return;
+    }
+    if (!window.confirm(`Are you sure you want to cancel Trip #${activeTrip.trip_code}?\n\nAll linked orders will be released back to scheduling.`)) return;
+    setActionLoading(true);
+    try {
+      await deliveryService.cancelTrip(activeTrip.id, cancelReason.trim());
+      showSuccess('Trip Cancelled', `Trip #${activeTrip.trip_code} has been cancelled and vehicle/driver released.`);
+      setCancelOpen(false);
+      await Promise.all([openTripModal(activeTrip.id), fetchTrips()]);
+    } catch (err) {
+      showError('Cancellation failed', getApiErrorMessage(err, 'Could not cancel trip.'));
+    } finally {
+      if (mountedRef.current) setActionLoading(false);
+    }
+  }, [activeTrip, canCancel, cancelReason, openTripModal, fetchTrips, showSuccess, showError]);
+
+  const openRescheduleModal = useCallback(() => {
+    if (!activeTrip) return;
+    setRescheduleDate(activeTrip.planned_date || '');
+    setRescheduleTime(activeTrip.planned_departure ? activeTrip.planned_departure.substring(11, 16) : '');
+    setRescheduleRemarks('');
+    setSyncOrderDates(true);
+    setRescheduleOpen(true);
+  }, [activeTrip]);
+
+  const handleRescheduleTrip = useCallback(async () => {
+    if (!activeTrip || !canReschedule) return;
+    if (!rescheduleDate) {
+      showError('Date required', 'Please select a new planned date.');
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await deliveryService.rescheduleTrip(activeTrip.id, {
+        planned_date: rescheduleDate,
+        planned_departure: rescheduleTime ? `${rescheduleDate}T${rescheduleTime}:00` : undefined,
+        remarks: rescheduleRemarks.trim(),
+        sync_order_dates: syncOrderDates,
+      });
+      showSuccess('Trip Rescheduled', `Trip #${activeTrip.trip_code} schedule updated to ${rescheduleDate}.`);
+      setRescheduleOpen(false);
+      await Promise.all([openTripModal(activeTrip.id), fetchTrips()]);
+    } catch (err) {
+      showError('Reschedule failed', getApiErrorMessage(err, 'Could not reschedule trip.'));
+    } finally {
+      if (mountedRef.current) setActionLoading(false);
+    }
+  }, [activeTrip, canReschedule, rescheduleDate, rescheduleTime, rescheduleRemarks, syncOrderDates, openTripModal, fetchTrips, showSuccess, showError]);
+
+  const handleRemoveStop = useCallback(async (stopId: number) => {
+    if (!activeTrip || !canManageStops) return;
+    if (!window.confirm('Remove this stop from the trip? The order will be released for re-planning.')) return;
+    setActionLoading(true);
+    try {
+      await deliveryService.removeStopFromTrip(activeTrip.id, stopId);
+      showSuccess('Stop Removed', 'Delivery stop removed and trip quantities recalculated.');
+      await Promise.all([openTripModal(activeTrip.id), fetchTrips()]);
+    } catch (err) {
+      showError('Remove failed', getApiErrorMessage(err, 'Could not remove stop from trip.'));
+    } finally {
+      if (mountedRef.current) setActionLoading(false);
+    }
+  }, [activeTrip, canManageStops, openTripModal, fetchTrips, showSuccess, showError]);
+
+  const handleOpenManifest = useCallback(async () => {
+    if (!activeTrip) return;
+    setManifestLoading(true);
+    setManifestOpen(true);
+    try {
+      const res = await deliveryService.getTripManifest(activeTrip.id);
+      setManifestData(res.data.data);
+    } catch (err) {
+      showError('Manifest failed', getApiErrorMessage(err, 'Could not load trip manifest.'));
+      setManifestOpen(false);
+    } finally {
+      if (mountedRef.current) setManifestLoading(false);
+    }
+  }, [activeTrip, showError]);
 
   const openDispatchModal = useCallback(() => {
     if (!canDispatch) {
@@ -1160,6 +1271,36 @@ export const TripManagementPage: React.FC = () => {
                   <FiCheckCircle className="mr-1.5" size={13} /> Complete &amp; close
                 </Button>
               )}
+              {activeTrip && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void handleOpenManifest()}
+                  className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
+                >
+                  <FiPrinter className="mr-1.5" size={13} /> Print Manifest
+                </Button>
+              )}
+              {activeTrip && !['completed', 'closed', 'cancelled'].includes(activeTrip.status) && canReschedule && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={openRescheduleModal}
+                  className="rounded-xl border-slate-200 text-slate-700 hover:bg-slate-50"
+                >
+                  <FiClock className="mr-1.5" size={13} /> Reschedule
+                </Button>
+              )}
+              {activeTrip && !['completed', 'closed', 'cancelled'].includes(activeTrip.status) && canCancel && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={openCancelModal}
+                  className="rounded-xl border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700 font-semibold"
+                >
+                  <FiXCircle className="mr-1.5" size={13} /> Cancel Trip
+                </Button>
+              )}
             </div>
           }
         >
@@ -1220,6 +1361,7 @@ export const TripManagementPage: React.FC = () => {
                             <th className="px-3 py-2 font-semibold">Location</th>
                             <th className="px-3 py-2 font-semibold">Invoice</th>
                             <th className="px-3 py-2 text-center font-semibold">Status</th>
+                            {canManageStops && !['dispatched', 'in_transit', 'completed', 'closed', 'cancelled'].includes(activeTrip?.status || '') && <th className="px-3 py-2 text-right font-semibold">Action</th>}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -1498,6 +1640,284 @@ export const TripManagementPage: React.FC = () => {
               </p>
             </div>
           </div>
+        </ModalShell>
+      )}
+
+      {/* ════════ Cancel Trip Modal ════════ */}
+      {cancelOpen && activeTrip && (
+        <ModalShell
+          title="Cancel Delivery Trip"
+          subtitle={`#${safeStr(activeTrip.trip_code)}`}
+          icon={<FiXCircle className="text-rose-500" size={18} />}
+          onClose={() => !actionLoading && setCancelOpen(false)}
+          closeDisabled={actionLoading}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setCancelOpen(false)}
+                disabled={actionLoading}
+                className="rounded-xl"
+              >
+                Close
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void handleCancelTrip()}
+                disabled={actionLoading || !cancelReason.trim()}
+                className="rounded-xl bg-rose-600 font-semibold text-white hover:bg-rose-700"
+              >
+                {actionLoading && <FiLoader className="mr-1.5 animate-spin" size={13} />}
+                {actionLoading ? 'Cancelling…' : 'Confirm Cancel Trip'}
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-800">
+              <p className="font-semibold">Important notice:</p>
+              <p className="mt-1">Cancelling this trip will release Vehicle <strong>{safeStr(activeTrip.vehicle?.name, 'Unassigned')}</strong> and Driver <strong>{safeStr(activeTrip.driver?.name, 'Unassigned')}</strong> back to available status, and reset all <strong>{activeTrip.stops?.length || 0} order(s)</strong> back to pending/scheduled state so they can be reassigned.</p>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Cancellation Reason *
+              </label>
+              <textarea
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                rows={3}
+                maxLength={255}
+                placeholder="E.g. Vehicle engine breakdown, severe weather alert, driver emergency…"
+                className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm outline-none transition focus:border-rose-400 focus:ring-4 focus:ring-rose-500/10"
+              />
+            </div>
+          </div>
+        </ModalShell>
+      )}
+
+      {/* ════════ Reschedule Trip Modal ════════ */}
+      {rescheduleOpen && activeTrip && (
+        <ModalShell
+          title="Reschedule Trip"
+          subtitle={`#${safeStr(activeTrip.trip_code)}`}
+          icon={<FiCalendar size={18} />}
+          onClose={() => !actionLoading && setRescheduleOpen(false)}
+          closeDisabled={actionLoading}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setRescheduleOpen(false)}
+                disabled={actionLoading}
+                className="rounded-xl"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={() => void handleRescheduleTrip()}
+                disabled={actionLoading || !rescheduleDate}
+                className="rounded-xl bg-indigo-600 font-semibold text-white hover:bg-indigo-700"
+              >
+                {actionLoading && <FiLoader className="mr-1.5 animate-spin" size={13} />}
+                {actionLoading ? 'Saving…' : 'Save Trip Schedule'}
+              </Button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Planned Date *
+              </label>
+              <input
+                type="date"
+                value={rescheduleDate}
+                onChange={(e) => setRescheduleDate(e.target.value)}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Planned Departure Time (Optional)
+              </label>
+              <input
+                type="time"
+                value={rescheduleTime}
+                onChange={(e) => setRescheduleTime(e.target.value)}
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
+              />
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="checkbox"
+                id="syncOrders"
+                checked={syncOrderDates}
+                onChange={(e) => setSyncOrderDates(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <label htmlFor="syncOrders" className="text-xs text-slate-700 cursor-pointer">
+                Also sync expected delivery date for all orders in this trip
+              </label>
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Remarks / Reason
+              </label>
+              <textarea
+                value={rescheduleRemarks}
+                onChange={(e) => setRescheduleRemarks(e.target.value)}
+                rows={2}
+                maxLength={255}
+                placeholder="Reason for postponement or reschedule…"
+                className="w-full resize-y rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
+              />
+            </div>
+          </div>
+        </ModalShell>
+      )}
+
+      {/* ════════ Trip Manifest / Gate Pass Modal (Printable) ════════ */}
+      {manifestOpen && (
+        <ModalShell
+          title="Trip Manifest & Gate Pass"
+          subtitle={activeTrip ? `#${safeStr(activeTrip.trip_code)}` : undefined}
+          icon={<FiFileText size={18} className="text-indigo-600" />}
+          onClose={() => setManifestOpen(false)}
+          maxWidth="max-w-4xl"
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setManifestOpen(false)}
+                className="rounded-xl"
+              >
+                Close
+              </Button>
+              <Button
+                type="button"
+                onClick={() => window.print()}
+                className="rounded-xl bg-indigo-600 font-semibold text-white hover:bg-indigo-700"
+              >
+                <FiPrinter className="mr-1.5" size={13} /> Print Manifest Sheet
+              </Button>
+            </div>
+          }
+        >
+          {manifestLoading ? (
+            <div className="py-14 text-center">
+              <FiLoader className="mx-auto mb-2 animate-spin text-indigo-500" size={22} />
+              <p className="text-xs text-slate-500">Generating trip manifest and gate pass…</p>
+            </div>
+          ) : manifestData ? (
+            <div className="space-y-4 print:p-0 print:m-0 text-slate-800">
+              {/* Header */}
+              <div className="flex flex-wrap items-start justify-between border-b border-slate-200 pb-3">
+                <div>
+                  <h2 className="text-lg font-bold tracking-tight text-slate-900">{manifestData.company?.name}</h2>
+                  <p className="text-xs text-slate-500">{manifestData.company?.address}</p>
+                  {manifestData.company?.gst_number && (
+                    <p className="text-xs text-slate-500 font-mono">GSTIN: {manifestData.company.gst_number}</p>
+                  )}
+                </div>
+                <div className="text-right">
+                  <span className="inline-block rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-mono font-bold text-indigo-700">
+                    {manifestData.manifest_no}
+                  </span>
+                  <p className="mt-1 text-xs text-slate-500">Date: <strong>{formatDate(manifestData.planned_date)}</strong></p>
+                  <p className="text-xs text-slate-500">Warehouse: <strong>{manifestData.warehouse?.name}</strong></p>
+                </div>
+              </div>
+
+              {/* Fleet & Driver Summary */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Vehicle Details</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">{manifestData.vehicle?.name}</p>
+                  <p className="font-mono text-slate-600">Reg: {manifestData.vehicle?.registration_number}</p>
+                  <p className="text-slate-500">Type: {manifestData.vehicle?.type}</p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Driver Details</p>
+                  <p className="mt-1 text-sm font-semibold text-slate-900">{manifestData.driver?.name}</p>
+                  <p className="text-slate-600">Phone: {manifestData.driver?.contact_number}</p>
+                  <p className="text-slate-500 font-mono">License: {manifestData.driver?.license_number}</p>
+                </div>
+              </div>
+
+              {/* Stops and Cargo */}
+              <div>
+                <h4 className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                  Scheduled Delivery Stops &amp; Cargo ({manifestData.total_stops} Stops · {manifestData.total_quantity} Pcs)
+                </h4>
+                <div className="overflow-hidden rounded-xl border border-slate-200">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-[10px] uppercase font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2">#</th>
+                        <th className="px-3 py-2">Customer &amp; Location</th>
+                        <th className="px-3 py-2">Invoice</th>
+                        <th className="px-3 py-2">Items / Products</th>
+                        <th className="px-3 py-2 text-right">Amount</th>
+                        <th className="px-3 py-2 text-center">Sign-off</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(manifestData.stops || []).map((s: any) => (
+                        <tr key={s.stop_id}>
+                          <td className="px-3 py-2.5 font-bold font-mono text-indigo-600">#{s.sequence}</td>
+                          <td className="px-3 py-2.5">
+                            <p className="font-semibold text-slate-900">{s.customer_name}</p>
+                            <p className="text-[11px] text-slate-500">{s.delivery_address}</p>
+                            <p className="text-[10px] text-slate-400">Ph: {s.recipient_phone}</p>
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-indigo-600">{s.invoice_no}</td>
+                          <td className="px-3 py-2.5">
+                            <ul className="space-y-0.5 text-[11px]">
+                              {(s.items || []).map((it: any, idx: number) => (
+                                <li key={idx} className="text-slate-700">
+                                  • {it.product_name}: <strong>{it.quantity} {it.unit}</strong>
+                                </li>
+                              ))}
+                            </ul>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">
+                            ₹{formatINR(s.invoice_total, 0)}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <div className="h-8 w-24 mx-auto border-b border-dashed border-slate-300" />
+                            <span className="text-[9px] text-slate-400">Customer Sign</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Signatures */}
+              <div className="pt-6 grid grid-cols-3 gap-6 text-center text-xs text-slate-600 border-t border-slate-200">
+                <div>
+                  <div className="h-12 border-b border-dashed border-slate-300 mb-1" />
+                  <p className="font-semibold text-slate-800">Driver / Transporter</p>
+                  <p className="text-[10px] text-slate-400">Signature &amp; Date</p>
+                </div>
+                <div>
+                  <div className="h-12 border-b border-dashed border-slate-300 mb-1" />
+                  <p className="font-semibold text-slate-800">Warehouse Dispatcher</p>
+                  <p className="text-[10px] text-slate-400">Goods Loaded &amp; Verified</p>
+                </div>
+                <div>
+                  <div className="h-12 border-b border-dashed border-slate-300 mb-1" />
+                  <p className="font-semibold text-slate-800">Security / Gate Out-Pass</p>
+                  <p className="text-[10px] text-slate-400">Vehicle Departure Cleared</p>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </ModalShell>
       )}
     </TripsBoundary>

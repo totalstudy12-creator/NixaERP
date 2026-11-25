@@ -6,7 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\Company;
 use App\Models\Branch;
+use App\Services\TenantContext;
+use App\Services\CustomerBalanceService;
 use Illuminate\Http\Request;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
@@ -16,7 +19,9 @@ use Throwable;
 
 class CustomerController extends Controller
 {
-    private array $tableColumnsCache = [];
+    private static array $tableColumnsCache = [];
+    private static array $existingTableCache = [];
+    private static array $pickedAmountColumnCache = [];
 
     /* ======================================================================
      |  CUSTOMER CRUD
@@ -51,8 +56,12 @@ class CustomerController extends Controller
                       ->orWhere('pan', 'like', $like);
                 });
             }
-            if ($companyId !== null && $companyId !== '') $query->where('company_id', (int) $companyId);
-            if ($branchId !== null && $branchId !== '')   $query->where('branch_id', (int) $branchId);
+            [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+                ($companyId !== null && $companyId !== '') ? (int) $companyId : null,
+                ($branchId !== null && $branchId !== '') ? (int) $branchId : null
+            );
+            if ($scopedCompanyId !== null) $query->where('company_id', $scopedCompanyId);
+            if ($scopedBranchId !== null) $query->where('branch_id', $scopedBranchId);
             if ($type !== '')                              $query->where('type', $type);
             if ($status !== '')                            $query->where('status', $status);
             if ($isActive !== null && $isActive !== '') {
@@ -99,6 +108,17 @@ class CustomerController extends Controller
 
         $data = $validator->validated();
 
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($data['company_id']) ? (int) $data['company_id'] : null,
+            isset($data['branch_id']) ? (int) $data['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null && empty($data['branch_id'])) {
+            $data['branch_id'] = $scopedBranchId;
+        }
+
         $companyBranchError = $this->validateCompanyBranchRelation(
             $data['company_id'] ?? null,
             $data['branch_id'] ?? null
@@ -126,6 +146,7 @@ class CustomerController extends Controller
             if (!$customerModel) {
                 return response()->json(['message' => 'Customer not found.'], 404);
             }
+            TenantContext::authorize($customerModel);
 
             $loaded = $customerModel->load(['company', 'branch', 'group']);
             $arr = $loaded->toArray();
@@ -134,6 +155,9 @@ class CustomerController extends Controller
 
             return response()->json($arr);
         } catch (Throwable $e) {
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                throw $e;
+            }
             Log::error('Customer show failed', ['customer_id' => $customer, 'error' => $e->getMessage()]);
             return response()->json(['message' => 'Unable to load customer.'], 500);
         }
@@ -145,6 +169,7 @@ class CustomerController extends Controller
         if (!$customerModel) {
             return response()->json(['message' => 'Customer not found.'], 404);
         }
+        TenantContext::authorize($customerModel);
 
         $validator = Validator::make($request->all(), $this->rules());
         if ($validator->fails()) {
@@ -170,6 +195,9 @@ class CustomerController extends Controller
 
             return response()->json($arr);
         } catch (Throwable $e) {
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                throw $e;
+            }
             Log::error('Customer update failed', ['customer_id' => $customerModel->id, 'error' => $e->getMessage()]);
             return response()->json([
                 'message' => 'Unable to update customer.',
@@ -184,6 +212,7 @@ class CustomerController extends Controller
         if (!$customerModel) {
             return response()->json(['message' => 'Customer not found.'], 404);
         }
+        TenantContext::authorize($customerModel);
 
         // Rule: Do not permanently delete customers with linked financial history
         $hasInvoices = DB::table('invoices')->where('customer_id', $customerModel->id)->whereNull('deleted_at')->exists();
@@ -201,6 +230,9 @@ class CustomerController extends Controller
             $customerModel->delete();
             return response()->noContent();
         } catch (Throwable $e) {
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                throw $e;
+            }
             Log::error('Customer delete failed', ['customer_id' => $customerModel->id, 'error' => $e->getMessage()]);
             return response()->json(['message' => 'Unable to delete customer.'], 500);
         }
@@ -228,167 +260,7 @@ class CustomerController extends Controller
      */
     private function computeOutstandingMapForCustomers(array $customers): array
     {
-        if (empty($customers)) {
-            return [];
-        }
-
-        $ids = [];
-        $map = [];
-        foreach ($customers as $c) {
-            $cid = (int) $c->id;
-            $ids[] = $cid;
-            $map[$cid] = (float) ($c->opening_balance ?? 0);
-        }
-
-        // ── Resolve concrete table names ──
-        $invoiceTable = $this->firstExistingTable(['invoices', 'sales_invoices']);
-        $paymentTable = $this->firstExistingTable([
-            'payments', 'payment_transactions', 'receipts',
-            'customer_payments', 'payment_entries',
-        ]);
-        $creditTable  = $this->firstExistingTable(['credit_notes', 'sales_credit_notes', 'credit_memos']);
-        $returnTable  = $this->firstExistingTable(['sales_returns', 'returns', 'sales_return']);
-
-        $partyFkCandidates = [
-            'customer_id', 'dealer_id', 'distributor_id',
-            'party_id', 'client_id', 'contact_id',
-            'bill_to_id', 'sold_to_id', 'buyer_id',
-            'billed_to', 'billed_to_id',
-        ];
-
-        // ── Invoices (+) ──
-        if ($invoiceTable) {
-            $this->applyGroupedSum(
-                $map, $ids, $invoiceTable,
-                $partyFkCandidates,
-                ['total_amount', 'grand_total', 'net_amount', 'invoice_total', 'invoice_amount', 'amount', 'total'],
-                +1,
-                function ($query, array $cols) {
-                    if (isset($cols['status'])) {
-                        $query->whereNotIn('status', ['draft', 'cancelled']);
-                    }
-                }
-            );
-        }
-
-        // ── Payments (−) — two complementary paths ──
-        if ($paymentTable) {
-            $payCols = $this->tableColumns($paymentTable);
-            $payAmountCol = $this->pickAmountColumn($paymentTable, ['amount', 'total_amount', 'paid_amount', 'payment_amount', 'value']);
-            $payFkCol = $this->pickColumn($payCols, ['customer_id', 'dealer_id', 'distributor_id', 'party_id', 'client_id', 'contact_id']);
-            $hasSoftDelete = isset($payCols['deleted_at']);
-            $inwardCol = null;
-            foreach (['payment_direction', 'direction'] as $c) {
-                if (isset($payCols[$c])) { $inwardCol = $c; break; }
-            }
-
-            // (a) payments with a direct customer FK
-            if ($payFkCol && $payAmountCol) {
-                $query = DB::table($paymentTable)
-                    ->whereIn($payFkCol, $ids)
-                    ->select($payFkCol, DB::raw("SUM(`{$payAmountCol}`) AS total_sum"))
-                    ->groupBy($payFkCol);
-
-                if ($hasSoftDelete) $query->whereNull('deleted_at');
-                if ($inwardCol) {
-                    $query->where(function ($w) use ($inwardCol) {
-                        $w->where($inwardCol, 'inward')
-                          ->orWhereNull($inwardCol)
-                          ->orWhere($inwardCol, '');
-                    });
-                }
-
-                foreach ($query->get() as $row) {
-                    $cid = (int) $row->{$payFkCol};
-                    if (isset($map[$cid])) {
-                        $map[$cid] -= (float) $row->total_sum;
-                    }
-                }
-            }
-
-            // (b) orphan payments linked only by invoice_id
-            if ($invoiceTable && $payAmountCol && isset($payCols['invoice_id'])) {
-                $invCols = $this->tableColumns($invoiceTable);
-                $invFkCol = $this->pickColumn($invCols, $partyFkCandidates);
-
-                if ($invFkCol) {
-                    // Map invoice_id → customer_id for this batch
-                    $invoiceRows = DB::table($invoiceTable)
-                        ->whereIn($invFkCol, $ids)
-                        ->get(['id', $invFkCol]);
-
-                    $idToCustomer = [];
-                    $invoiceIds = [];
-                    foreach ($invoiceRows as $inv) {
-                        $cid = (int) $inv->{$invFkCol};
-                        $iid = (int) $inv->id;
-                        $idToCustomer[$iid] = $cid;
-                        $invoiceIds[] = $iid;
-                    }
-
-                    if (!empty($invoiceIds)) {
-                        $query = DB::table($paymentTable)
-                            ->whereIn('invoice_id', $invoiceIds)
-                            ->select('invoice_id', DB::raw("SUM(`{$payAmountCol}`) AS total_sum"))
-                            ->groupBy('invoice_id');
-
-                        // Skip rows already counted in step (a)
-                        if ($payFkCol) {
-                            $query->where(function ($w) use ($payFkCol) {
-                                $w->whereNull($payFkCol)->orWhere($payFkCol, 0);
-                            });
-                        }
-
-                        if ($hasSoftDelete) $query->whereNull('deleted_at');
-                        if ($inwardCol) {
-                            $query->where(function ($w) use ($inwardCol) {
-                                $w->where($inwardCol, 'inward')
-                                  ->orWhereNull($inwardCol)
-                                  ->orWhere($inwardCol, '');
-                            });
-                        }
-
-                        foreach ($query->get() as $row) {
-                            $cid = $idToCustomer[(int) $row->invoice_id] ?? 0;
-                            if ($cid && isset($map[$cid])) {
-                                $map[$cid] -= (float) $row->total_sum;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ── Credit notes (−) ──
-        if ($creditTable) {
-            $this->applyGroupedSum(
-                $map, $ids, $creditTable,
-                $partyFkCandidates,
-                ['total_amount', 'grand_total', 'amount', 'total'],
-                -1,
-                function ($query, array $cols) {
-                    if (isset($cols['status'])) {
-                        $query->whereNotIn('status', ['draft', 'cancelled']);
-                    }
-                }
-            );
-        }
-
-        // ── Sales returns (−) ──
-        if ($returnTable) {
-            $this->applyGroupedSum(
-                $map, $ids, $returnTable,
-                $partyFkCandidates,
-                ['total_amount', 'grand_total', 'amount', 'total'],
-                -1
-            );
-        }
-
-        foreach ($map as $cid => $value) {
-            $map[$cid] = round($value, 2);
-        }
-
-        return $map;
+        return CustomerBalanceService::computeOutstandingMap($customers);
     }
 
     /**
@@ -452,30 +324,41 @@ class CustomerController extends Controller
     /** Pick an amount column, preferring one that actually holds non-zero data. */
     private function pickAmountColumn(string $table, array $candidates): ?string
     {
+        $cacheKey = $table . ':' . implode(',', $candidates);
+        if (array_key_exists($cacheKey, self::$pickedAmountColumnCache)) {
+            return self::$pickedAmountColumnCache[$cacheKey];
+        }
+
         $columns = $this->tableColumns($table);
         $existing = [];
         foreach ($candidates as $col) {
             if (isset($columns[$col])) $existing[] = $col;
         }
-        if (empty($existing)) return null;
+        if (empty($existing)) {
+            return self::$pickedAmountColumnCache[$cacheKey] = null;
+        }
 
         foreach ($existing as $col) {
             try {
                 if (DB::table($table)->where($col, '>', 0)->limit(1)->exists()) {
-                    return $col;
+                    return self::$pickedAmountColumnCache[$cacheKey] = $col;
                 }
             } catch (Throwable $e) {
                 // Column type doesn't support ">", skip.
             }
         }
-        return $existing[0];
+        return self::$pickedAmountColumnCache[$cacheKey] = $existing[0];
     }
 
     /* ======================================================================
      |  CSV IMPORT
      ====================================================================== */
 
-    public function import(Request $request)
+    /**
+     * @param Request $request
+     * @return JsonResponse
+     */
+    public function import(Request $request): JsonResponse
     {
         $request->validate([
             'file'             => 'required|file|mimes:csv,txt|max:10240',
@@ -695,40 +578,81 @@ class CustomerController extends Controller
      |  CUSTOMER 360 WORKSPACE
      ====================================================================== */
 
-    public function customer360(Request $request, $customer)
+    /**
+     * @param Request $request
+     * @param int|string $customer
+     * @return JsonResponse
+     */
+    public function customer360(Request $request, $customer): JsonResponse
     {
         $c = $this->findActiveCustomer((int) $customer);
         if (!$c) {
             return response()->json(['message' => 'Customer not found.'], 404);
         }
 
+        // Enforce company / branch tenant isolation
+        TenantContext::authorize($c);
+
         $customerId = (int) $c->id;
 
+        // Resolve Financial Year (FY) parameter (e.g. "FY 2026-27", "all", null)
+        $fyParam = $request->input('financial_year') ?: $request->input('fy');
+        $fyRange = \App\Services\FinancialYearService::getFinancialYearRange($fyParam);
+        $availableFys = \App\Services\FinancialYearService::getAvailableFinancialYears();
+
         // 1. Invoices
-        $invoices = DB::table('invoices')
+        $invoicesQuery = DB::table('invoices')
             ->where('customer_id', $customerId)
-            ->whereNull('deleted_at')
+            ->whereNull('deleted_at');
+        if (!$fyRange['is_all']) {
+            $invoicesQuery->where(function ($q) use ($fyRange) {
+                $q->whereBetween('invoice_date', [$fyRange['start_date'], $fyRange['end_date']])
+                  ->orWhere(function ($q2) use ($fyRange) {
+                      $q2->whereNull('invoice_date')
+                         ->whereBetween('created_at', [$fyRange['start_date'] . ' 00:00:00', $fyRange['end_date'] . ' 23:59:59']);
+                  });
+            });
+        }
+        $invoices = $invoicesQuery
             ->orderByDesc('invoice_date')
             ->orderByDesc('id')
             ->get();
 
         // 2. Orders
-        $orders = DB::table('orders')
+        $ordersQuery = DB::table('orders')
             ->where('customer_id', $customerId)
-            ->whereNull('deleted_at')
+            ->whereNull('deleted_at');
+        if (!$fyRange['is_all']) {
+            $ordersQuery->whereBetween('created_at', [$fyRange['start_date'] . ' 00:00:00', $fyRange['end_date'] . ' 23:59:59']);
+        }
+        $orders = $ordersQuery
             ->orderByDesc('created_at')
             ->get();
 
         // 3. Quotations
-        $quotations = DB::table('quotations')
+        $quotationsQuery = DB::table('quotations')
             ->where('customer_id', $customerId)
-            ->whereNull('deleted_at')
+            ->whereNull('deleted_at');
+        if (!$fyRange['is_all']) {
+            $quotationsQuery->where(function ($q) use ($fyRange) {
+                $q->whereBetween('quotation_date', [$fyRange['start_date'], $fyRange['end_date']])
+                  ->orWhere(function ($q2) use ($fyRange) {
+                      $q2->whereNull('quotation_date')
+                         ->whereBetween('created_at', [$fyRange['start_date'] . ' 00:00:00', $fyRange['end_date'] . ' 23:59:59']);
+                  });
+            });
+        }
+        $quotations = $quotationsQuery
             ->orderByDesc('quotation_date')
             ->get();
 
         // 4. Sales Returns
-        $returns = DB::table('sales_returns')
-            ->where('customer_id', $customerId)
+        $returnsQuery = DB::table('sales_returns')
+            ->where('customer_id', $customerId);
+        if (!$fyRange['is_all']) {
+            $returnsQuery->whereBetween('created_at', [$fyRange['start_date'] . ' 00:00:00', $fyRange['end_date'] . ' 23:59:59']);
+        }
+        $returns = $returnsQuery
             ->orderByDesc('created_at')
             ->get();
 
@@ -778,6 +702,10 @@ class CustomerController extends Controller
             $paymentsQuery->whereNull('deleted_at');
         }
 
+        if (!$fyRange['is_all']) {
+            $paymentsQuery->whereBetween($dateCol, [$fyRange['start_date'] . ' 00:00:00', $fyRange['end_date'] . ' 23:59:59']);
+        }
+
         $payments = $paymentsQuery
             ->orderByDesc($dateCol)
             ->orderByDesc('id')
@@ -818,61 +746,120 @@ class CustomerController extends Controller
                 });
         }
 
-        // Map and fix invoice payment statuses so none are stuck on pending
-        $invoices = $invoices->map(function ($inv) {
-            $total = (float) ($inv->grand_total ?: $inv->total_amount);
-            $paid = (float) ($inv->paid_amount ?? 0);
-            $st = strtolower((string) ($inv->status ?? ''));
-            $ps = strtolower((string) ($inv->payment_status ?? ''));
-            if ($ps === '' || $ps === 'pending') {
-                if ($paid >= ($total - 0.01) && $total > 0) {
-                    $inv->payment_status = 'paid';
-                } elseif ($paid > 0) {
-                    $inv->payment_status = 'partial';
-                } elseif ($st === 'paid') {
-                    $inv->payment_status = 'paid';
+        // Map inward payments per invoice from payments query
+        $inwardPaymentsByInvoice = [];
+        foreach ($payments as $p) {
+            $dir = strtolower(trim((string) ($p->payment_direction ?? 'inward')));
+            $pStatus = strtolower(trim((string) ($p->status ?? '')));
+            if ($p->invoice_id && ($dir === 'inward' || empty($dir)) && $pStatus !== 'cancelled') {
+                $invId = (int) $p->invoice_id;
+                $inwardPaymentsByInvoice[$invId] = ($inwardPaymentsByInvoice[$invId] ?? 0.0) + (float) ($p->amount ?? 0);
+            }
+        }
+
+        // Map and fix invoice payment statuses, bill amounts, paid amounts, due dates, balance
+        $now = now();
+        $invoices = $invoices->map(function ($inv) use ($inwardPaymentsByInvoice, $c, $now) {
+            $totAmt = (float) ($inv->total_amount ?? 0);
+            $grandTot = (float) ($inv->grand_total ?? 0);
+            $billAmount = max($totAmt, $grandTot);
+
+            $recordedPaid = (float) ($inv->paid_amount ?? 0);
+            $linkedPaid = (float) ($inwardPaymentsByInvoice[(int) $inv->id] ?? 0.0);
+            $actualPaid = max($recordedPaid, $linkedPaid);
+
+            $statusLower = strtolower(trim((string) ($inv->status ?? '')));
+            if ($statusLower === 'paid' && $actualPaid <= 0.001 && $billAmount > 0) {
+                $actualPaid = $billAmount;
+            }
+            $actualPaid = round($actualPaid, 2);
+
+            if ($statusLower === 'paid') {
+                $balance = 0.0;
+            } else {
+                $balance = max(0.0, round($billAmount - $actualPaid, 2));
+            }
+
+            // Real Due Date fallback
+            $rawDueDate = $inv->due_date;
+            if (empty($rawDueDate) || $rawDueDate === '0000-00-00') {
+                $baseDate = $inv->invoice_date ?: ($inv->created_at ? substr((string) $inv->created_at, 0, 10) : null);
+                if ($baseDate) {
+                    $dueDays = (int) ($c->due_days ?: 30);
+                    $rawDueDate = \Carbon\Carbon::parse($baseDate)->addDays($dueDays)->toDateString();
                 } else {
-                    $inv->payment_status = 'unpaid';
+                    $rawDueDate = $now->toDateString();
+                }
+            } else {
+                $rawDueDate = substr((string) $rawDueDate, 0, 10);
+            }
+
+            // Accurate payment status
+            if ($statusLower === 'paid' || ($balance <= 0.01 && $billAmount > 0)) {
+                $paymentStatus = 'paid';
+            } elseif ($actualPaid > 0.01 && $balance > 0.01) {
+                $paymentStatus = 'partial';
+            } elseif (in_array($statusLower, ['cancelled', 'void', 'draft'])) {
+                $paymentStatus = $statusLower;
+            } else {
+                $dueCarbon = \Carbon\Carbon::parse($rawDueDate);
+                if ($dueCarbon->isPast() && !$dueCarbon->isToday()) {
+                    $paymentStatus = 'overdue';
+                } else {
+                    $paymentStatus = 'unpaid';
                 }
             }
+
+            $daysOverdue = 0;
+            if ($balance > 0.01 && \Carbon\Carbon::parse($rawDueDate)->isPast()) {
+                $daysOverdue = (int) \Carbon\Carbon::parse($rawDueDate)->diffInDays($now);
+            }
+
+            $inv->total_amount = $billAmount;
+            $inv->grand_total = $billAmount;
+            $inv->paid_amount = $actualPaid;
+            $inv->balance_amount = $balance;
+            $inv->due_date = $rawDueDate;
+            $inv->payment_status = $paymentStatus;
+            $inv->days_overdue = $daysOverdue;
+
             return $inv;
         });
 
         // 8. Calculations for KPIs
-        $totalSales = (float) $invoices->whereNotIn('status', ['draft', 'cancelled'])->sum('total_amount');
-        if ($totalSales == 0 && $invoices->isNotEmpty()) {
-            $totalSales = (float) $invoices->sum('grand_total');
-        }
+        $validInvoices = $invoices->filter(fn ($inv) => !in_array(strtolower((string) ($inv->status ?? '')), ['draft', 'cancelled', 'void']));
+        $totalSales = (float) $validInvoices->sum('grand_total');
         $totalInvoicesCount = $invoices->count();
-        $paidAmount = (float) $payments->where('payment_direction', 'inward')->sum('amount');
-        if ($paidAmount == 0 && $payments->isNotEmpty()) {
-            $paidAmount = (float) $payments->sum('amount');
+
+        // Real inward paid amount across payments table and paid invoices
+        $paidFromPayments = (float) $payments->where('payment_direction', 'inward')->where('status', '!=', 'cancelled')->sum('amount');
+        if ($paidFromPayments == 0 && $payments->isNotEmpty()) {
+            $paidFromPayments = (float) $payments->where('status', '!=', 'cancelled')->sum('amount');
         }
+        $sumPaidFromInvoices = (float) $invoices->sum('paid_amount');
+        $paidAmount = max($paidFromPayments, $sumPaidFromInvoices);
 
         $outstandingMap = $this->computeOutstandingMapForCustomers([$c]);
         $outstandingReceivables = (float) ($outstandingMap[$customerId] ?? 0.0);
+        $totalInvoiceBalance = (float) $validInvoices->sum('balance_amount');
+        if ($outstandingReceivables == 0 && $totalInvoiceBalance > 0) {
+            $outstandingReceivables = $totalInvoiceBalance;
+        }
 
         // Aging breakdown
         $aging = ['current' => 0.0, 'days_30' => 0.0, 'days_60' => 0.0, 'days_90_plus' => 0.0];
-        $now = now();
         $overdueAmount = 0.0;
-        foreach ($invoices as $inv) {
-            $status = strtolower((string) ($inv->status ?? ''));
-            $payStatus = strtolower((string) ($inv->payment_status ?? ''));
-            if (in_array($status, ['cancelled', 'draft']) || $payStatus === 'paid') {
-                continue;
+        foreach ($validInvoices as $inv) {
+            $balance = (float) ($inv->balance_amount ?? 0);
+            if ($balance <= 0.01) continue;
+
+            $dueDate = \Carbon\Carbon::parse($inv->due_date);
+            if ($dueDate->isPast() && !$dueDate->isToday()) {
+                $overdueAmount += $balance;
             }
-            $invTotal = (float) ($inv->grand_total ?: $inv->total_amount);
-            $invPaid = (float) ($inv->paid_amount ?? 0);
-            $balance = max(0.0, $invTotal - $invPaid);
-            if ($balance <= 0) continue;
 
             $invDate = $inv->invoice_date ? \Carbon\Carbon::parse($inv->invoice_date) : \Carbon\Carbon::parse($inv->created_at);
             $days = $invDate->diffInDays($now);
-
-            if ($inv->due_date && \Carbon\Carbon::parse($inv->due_date)->lt($now)) {
-                $overdueAmount += $balance;
-            }
 
             if ($days <= 30) {
                 $aging['current'] += $balance;
@@ -886,7 +873,7 @@ class CustomerController extends Controller
         }
 
         // Last payment & purchase
-        $lastPaymentRow = $payments->first();
+        $lastPaymentRow = $payments->where('payment_direction', 'inward')->first() ?: $payments->first();
         $lastInvoiceRow = $invoices->first();
 
         // Sales trend (last 6 months) — fallback to created_at if invoice_date is null
@@ -895,12 +882,12 @@ class CustomerController extends Controller
             $month = now()->subMonths($i);
             $monthKey = $month->format('M Y');
             $monthPrefix = $month->format('Y-m');
-            $monthTotal = $invoices
+            $monthTotal = $validInvoices
                 ->filter(function ($inv) use ($monthPrefix) {
                     $dateStr = $inv->invoice_date ?: substr((string) ($inv->created_at ?? ''), 0, 10);
                     return $dateStr && str_starts_with($dateStr, $monthPrefix);
                 })
-                ->sum(fn ($inv) => (float) ($inv->grand_total ?: $inv->total_amount));
+                ->sum('grand_total');
             $salesTrend[] = [
                 'month' => $monthKey,
                 'total' => round((float) $monthTotal, 2),
@@ -939,11 +926,37 @@ class CustomerController extends Controller
             ?? $c->updated_at
             ?? $c->created_at;
 
+        $user = $request->user();
+        $isSuper = $user ? ($user->hasRole('Admin') || $user->hasRole('Super Admin') || !empty($user->is_super_admin)) : true;
+        $canViewAudit = $isSuper || ($user && ($user->can('audit_logs.view') || $user->can('wms.audit.view') || $user->can('view admin login activity')));
+        $canViewQuotations = $isSuper || ($user && ($user->can('quotations.view') || $user->can('view quotations')));
+        $canViewInvoices = $isSuper || ($user && ($user->can('invoices.view') || $user->can('view invoices')));
+        $canViewPayments = $isSuper || ($user && ($user->can('banking.transactions.view') || $user->can('income_expenses.view') || $user->can('payments.view')));
+        $canEditCustomer = $isSuper || ($user && ($user->can('customers.update') || $user->can('edit customers')));
+
+        if (!$canViewAudit) {
+            $auditHistory = collect([]);
+        }
+        if (!$canViewQuotations) {
+            $quotations = collect([]);
+        }
+        if (!$canViewInvoices) {
+            $invoices = collect([]);
+        }
+        if (!$canViewPayments) {
+            $payments = collect([]);
+        }
+
         return response()->json([
             'success' => true,
             'data'    => [
                 'customer' => $c->load(['company', 'branch', 'group']),
                 'kpis' => [
+                    'financial_year'            => $fyRange['label'],
+                    'financial_year_start'      => $fyRange['start_date'],
+                    'financial_year_end'        => $fyRange['end_date'],
+                    'is_all_time'               => $fyRange['is_all'],
+                    'available_financial_years' => $availableFys,
                     'total_sales'             => round($totalSales, 2),
                     'total_invoices'          => $totalInvoicesCount,
                     'paid_amount'             => round($paidAmount, 2),
@@ -955,10 +968,17 @@ class CustomerController extends Controller
                     'last_payment_date'       => $lastPaymentRow?->payment_date ?? $lastPaymentRow?->transaction_date ?? $lastPaymentRow?->created_at,
                     'last_payment_amount'     => (float) ($lastPaymentRow?->amount ?? 0),
                     'last_purchase_date'      => $lastInvoiceRow?->invoice_date ?? $lastInvoiceRow?->created_at,
-                    'last_purchase_amount'    => (float) ($lastInvoiceRow?->grand_total ?: $lastInvoiceRow?->total_amount ?? 0),
+                    'last_purchase_amount'    => (float) ($lastInvoiceRow ? max((float) ($lastInvoiceRow->grand_total ?? 0), (float) ($lastInvoiceRow->total_amount ?? 0)) : 0),
                     'last_visit_date'         => $lastVisitDate,
                     'aging'                   => $aging,
                     'sales_trend'             => $salesTrend,
+                ],
+                'permissions' => [
+                    'can_view_invoices'   => $canViewInvoices,
+                    'can_view_quotations' => $canViewQuotations,
+                    'can_view_payments'   => $canViewPayments,
+                    'can_view_audit'      => $canViewAudit,
+                    'can_edit_customer'   => $canEditCustomer,
                 ],
                 'quotations' => $quotations,
                 'invoices'   => $invoices,
@@ -1516,13 +1536,13 @@ class CustomerController extends Controller
 
     private function tableColumns(string $table): array
     {
-        if (isset($this->tableColumnsCache[$table])) return $this->tableColumnsCache[$table];
+        if (isset(self::$tableColumnsCache[$table])) return self::$tableColumnsCache[$table];
         try {
             $columns = [];
             foreach (Schema::getColumnListing($table) as $column) $columns[$column] = true;
-            return $this->tableColumnsCache[$table] = $columns;
+            return self::$tableColumnsCache[$table] = $columns;
         } catch (Throwable $e) {
-            return $this->tableColumnsCache[$table] = [];
+            return self::$tableColumnsCache[$table] = [];
         }
     }
 
@@ -1534,7 +1554,16 @@ class CustomerController extends Controller
     private function firstExistingTable(array $candidates): ?string
     {
         foreach ($candidates as $table) {
-            try { if (Schema::hasTable($table)) return $table; } catch (Throwable $e) { continue; }
+            if (!array_key_exists($table, self::$existingTableCache)) {
+                try {
+                    self::$existingTableCache[$table] = Schema::hasTable($table);
+                } catch (Throwable $e) {
+                    self::$existingTableCache[$table] = false;
+                }
+            }
+            if (self::$existingTableCache[$table]) {
+                return $table;
+            }
         }
         return null;
     }

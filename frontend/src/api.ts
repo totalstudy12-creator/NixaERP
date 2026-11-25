@@ -378,6 +378,15 @@ export const apiClient = {
       headers.Authorization = `Bearer ${token}`;
     }
 
+    try {
+      const savedFy = typeof window !== 'undefined' ? localStorage.getItem('raptor_erp_selected_fy') : null;
+      if (savedFy && !headers['X-Financial-Year']) {
+        headers['X-Financial-Year'] = savedFy;
+      }
+    } catch {
+      // Ignore localStorage read errors in private browsing modes
+    }
+
     const requestOptions: RequestInit = {
       method,
       headers,
@@ -613,8 +622,14 @@ export const apiClient = {
     return this.request('POST', '/logout');
   },
 
+  _meInFlight: null as Promise<any> | null,
+
   async getMe() {
-    return this.request('GET', '/me');
+    if (this._meInFlight) return this._meInFlight;
+    this._meInFlight = this.request('GET', '/me').finally(() => {
+      this._meInFlight = null;
+    });
+    return this._meInFlight;
   },
 
   async getProfile() {
@@ -702,6 +717,10 @@ export const apiClient = {
 
   async getAllCustomers() {
     return this.request('GET', '/customers?per_page=1000');
+  },
+
+  async getCustomer(id: number | string) {
+    return this.request('GET', `/customers/${id}`);
   },
 
   async createCustomer(data: any) {
@@ -1680,6 +1699,10 @@ export const apiClient = {
     return this.request('POST', `/purchase-invoices/${id}/payments`, data);
   },
 
+  async updatePurchaseInvoiceStatus(id: number, status: string) {
+    return this.request('PATCH', `/purchase-invoices/${id}/status`, { status });
+  },
+
   // Aliases
   async getPurchase(id: number) {
     const response = await this.getPurchaseInvoice(id);
@@ -1689,6 +1712,26 @@ export const apiClient = {
   async updatePurchase(id: number, data: any) {
     const response = await this.updatePurchaseInvoice(id, data);
     return response?.data ? response : { data: response };
+  },
+
+  async updatePurchaseStatus(id: number, status: string) {
+    return this.updatePurchaseInvoiceStatus(id, status);
+  },
+
+  async getPurchaseGoodsReceipts(id: number) {
+    return this.request('GET', `/purchase-invoices/${id}/goods-receipts`);
+  },
+
+  async createPurchaseGoodsReceipt(id: number, data: any, idempotencyKey?: string) {
+    const headers: Record<string, string> = {};
+    if (idempotencyKey) {
+      headers['X-Idempotency-Key'] = idempotencyKey;
+    }
+    return this.request('POST', `/purchase-invoices/${id}/goods-receipts`, data, { headers });
+  },
+
+  async duplicatePurchase(id: number) {
+    return this.request('POST', `/purchase-invoices/${id}/duplicate`);
   },
 
   // ---------------------------------------------------------------------------
@@ -2048,12 +2091,26 @@ export const apiClient = {
     return this.request('GET', '/products/low-stock');
   },
 
-  async getTopCustomers(limit = 5) {
-    return this.request('GET', `/customers/top?limit=${limit}`);
+  async getTopCustomers(params: number | Record<string, any> = 5) {
+    const query = typeof params === 'number'
+      ? `limit=${params}`
+      : new URLSearchParams(
+          Object.entries(params || {})
+            .filter(([_, v]) => v !== undefined && v !== null && v !== '')
+            .map(([k, v]) => [k, String(v)])
+        ).toString();
+    return this.request('GET', `/dashboard/top-customers?${query || 'limit=5'}`);
   },
 
-  async getTopVendors(limit = 5) {
-    return this.request('GET', `/vendors/top?limit=${limit}`);
+  async getTopVendors(params: number | Record<string, any> = 5) {
+    const query = typeof params === 'number'
+      ? `limit=${params}`
+      : new URLSearchParams(
+          Object.entries(params || {})
+            .filter(([_, v]) => v !== undefined && v !== null && v !== '')
+            .map(([k, v]) => [k, String(v)])
+        ).toString();
+    return this.request('GET', `/dashboard/top-vendors?${query || 'limit=5'}`);
   },
 
   async getPurchaseDueInvoices() {
@@ -2299,8 +2356,17 @@ export const apiClient = {
     return this.request('GET', `/reports/gst-summary${query}`);
   },
 
-  async getCustomerLedger(params: any = {}) {
-    const query = buildQuery(params);
+  async getCustomerLedger(customerIdOrParams: any = {}, maybeParams: any = {}) {
+    if (typeof customerIdOrParams === 'number' || (typeof customerIdOrParams === 'string' && !isNaN(Number(customerIdOrParams)))) {
+      const query = buildQuery(maybeParams);
+      return this.request('GET', `/customers/${customerIdOrParams}/ledger${query}`);
+    }
+    if (customerIdOrParams && typeof customerIdOrParams === 'object' && customerIdOrParams.customer_id) {
+      const { customer_id, ...rest } = customerIdOrParams;
+      const query = buildQuery(rest);
+      return this.request('GET', `/customers/${customer_id}/ledger${query}`);
+    }
+    const query = buildQuery(customerIdOrParams);
     return this.request('GET', `/reports/customer-ledger${query}`);
   },
 
@@ -2342,6 +2408,74 @@ export const apiClient = {
   async getAuditLogs(params: any = {}) {
     const query = buildQuery(params);
     return this.request('GET', `/audit-logs${query}`);
+  },
+
+  async exportAuditLogs(): Promise<Blob> {
+    const token = useAuthStore.getState().token;
+    const headers: Record<string, string> = {};
+
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const response = await fetch(`${API_BASE}/audit-logs/export`, {
+      method: 'GET',
+      headers,
+    });
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.message || response.statusText);
+    }
+
+    return response.blob();
+  },
+
+  // ---------------------------------------------------------------------------
+  // SYSTEM MONITORING & AUDIT
+  // ---------------------------------------------------------------------------
+
+  async getMonitoringOverview() {
+    return this.request<{ success: boolean; data: any }>('GET', '/system/monitoring/overview');
+  },
+
+  async getMonitoringApiRequests(params: any = {}) {
+    const query = buildQuery(params);
+    return this.request<{ success: boolean; data: any[]; meta: any; analytics: any }>('GET', `/system/monitoring/api-requests${query}`);
+  },
+
+  async getMonitoringErrors(params: any = {}) {
+    const query = buildQuery(params);
+    return this.request<{ success: boolean; data: any[]; meta: any }>('GET', `/system/monitoring/errors${query}`);
+  },
+
+  async getMonitoringErrorDetail(id: number | string) {
+    return this.request<{ success: boolean; data: any }>('GET', `/system/monitoring/errors/${id}`);
+  },
+
+  async updateMonitoringErrorStatus(id: number | string, status: 'unresolved' | 'acknowledged' | 'resolved', notes?: string) {
+    return this.request<{ success: boolean; message: string; data: any }>('POST', `/system/monitoring/errors/${id}/status`, { status, notes });
+  },
+
+  async getMonitoringSecurityEvents(params: any = {}) {
+    const query = buildQuery(params);
+    return this.request<{ success: boolean; data: any[]; meta: any }>('GET', `/system/monitoring/security-events${query}`);
+  },
+
+  async getMonitoringHealth() {
+    return this.request<{ success: boolean; data: any }>('GET', '/system/monitoring/health');
+  },
+
+  async recheckMonitoringHealth() {
+    return this.request<{ success: boolean; data: any }>('POST', '/system/monitoring/health/recheck');
+  },
+
+  async verifyAuditIntegrity() {
+    return this.request<{ success: boolean; data: any }>('POST', '/system/monitoring/audit/verify-integrity');
+  },
+
+  async pruneMonitoringTelemetry(days: number) {
+    return this.request<{ success: boolean; message: string; data: any }>('POST', '/system/monitoring/retention/prune', { days });
   },
 
   // ---------------------------------------------------------------------------
@@ -2903,7 +3037,72 @@ export const apiClient = {
   },
 
   async changePassword(data: { current_password: string; password: string; password_confirmation: string }) {
-    return this.request('POST', '/auth/change-password', data);
+    return this.request<{
+      success: boolean;
+      message: string;
+      data?: {
+        token?: string;
+        token_type?: string;
+        password_changed_at?: string;
+        must_change_password?: boolean;
+      };
+    }>('POST', '/auth/change-password', data);
+  },
+
+  async forgotPassword(email: string) {
+    return this.request<{ success: boolean; message: string }>('POST', '/auth/forgot-password', { email });
+  },
+
+  async resetPassword(data: { token: string; email: string; password: string; password_confirmation: string }) {
+    return this.request<{ success: boolean; message: string }>('POST', '/auth/reset-password', data);
+  },
+
+  async adminResetPassword(userId: number, data: {
+    action: 'generate_temporary' | 'set_password' | 'send_reset_link';
+    new_password?: string;
+    new_password_confirmation?: string;
+    must_change_on_login?: boolean;
+  }) {
+    return this.request<{
+      success: boolean;
+      message: string;
+      data?: {
+        user_id: number;
+        temporary_password?: string;
+        reset_url?: string;
+        must_change_password?: boolean;
+      };
+    }>('POST', `/users/${userId}/admin-reset-password`, data);
+  },
+
+  async forcePasswordChange(userId: number, mustChange: boolean) {
+    return this.request<{
+      success: boolean;
+      message: string;
+      data?: {
+        user_id: number;
+        must_change_password: boolean;
+      };
+    }>('POST', `/users/${userId}/force-password-change`, { must_change: mustChange });
+  },
+
+  async getPasswordAuditHistory(userId: number) {
+    return this.request<{
+      success: boolean;
+      data: Array<{
+        id: number;
+        event_id: string;
+        action: string;
+        status: string;
+        message: string;
+        actor_name?: string;
+        actor_email?: string;
+        ip_address?: string;
+        user_agent?: string;
+        reason?: string;
+        created_at?: string;
+      }>;
+    }>('GET', `/users/${userId}/password-audit`);
   },
 
   // --- User Account Control & Banning ---

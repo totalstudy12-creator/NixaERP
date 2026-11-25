@@ -4,7 +4,7 @@ import React, {
   type DragEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   FiPlus, FiTrash2, FiEdit, FiDownload, FiUpload, FiUsers, FiShoppingBag,
   FiTruck, FiPackage, FiAlertCircle, FiFilter, FiX, FiFile, FiCheck,
@@ -19,7 +19,9 @@ import { useNotification } from '../components/NotificationContext';
 import { addAppLog } from '../services/appLogger';
 import { usePermission } from '../hooks/usePermission';
 import { useAuthStore } from '../store/auth';
-import { Customer360Modal } from '../components/Customer360Modal';
+const Customer360Modal = lazy(() =>
+  import('../components/Customer360Modal').then((m) => ({ default: m.Customer360Modal })),
+);
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -30,6 +32,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 const Offcanvas = lazy(() =>
   import('../components/Offcanvas').then((m) => ({ default: m.Offcanvas })),
 );
+import { StateDistrictSelect } from '../components/StateDistrictSelect';
+import { DEFAULT_STATE, DEFAULT_DISTRICT } from '../data/indiaLocations';
 
 /* ── Types ── */
 
@@ -570,10 +574,21 @@ function printLedgerHtml(html: string): void {
 
 interface CacheEntry<T> { data: T; timestamp: number }
 const cache = new Map<string, CacheEntry<unknown>>();
+const inFlightRequests = new Map<string, Promise<any>>();
 
-function useApiCache<T>(key: string, fetcher: () => Promise<T>, ttlMs = CACHE_TTL_MS) {
-  const [data, setData] = useState<T | null>(null);
-  const [loading, setLoading] = useState(true);
+function useApiCache<T>(key: string, fetcher: () => Promise<T>, enabled = true, ttlMs = CACHE_TTL_MS) {
+  const [data, setData] = useState<T | null>(() => {
+    const entry = cache.get(key);
+    if (entry && Date.now() - entry.timestamp < ttlMs) {
+      return entry.data as T;
+    }
+    return null;
+  });
+  const [loading, setLoading] = useState(() => {
+    if (!enabled) return false;
+    const entry = cache.get(key);
+    return !(entry && Date.now() - entry.timestamp < ttlMs);
+  });
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
   const mountedRef = useRef(true);
@@ -582,6 +597,10 @@ function useApiCache<T>(key: string, fetcher: () => Promise<T>, ttlMs = CACHE_TT
   useEffect(() => { fetcherRef.current = fetcher; }, [fetcher]);
 
   const fetchData = useCallback(async (skipCache = false) => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     const requestId = ++requestIdRef.current;
     if (!skipCache) {
       const entry = cache.get(key);
@@ -592,7 +611,14 @@ function useApiCache<T>(key: string, fetcher: () => Promise<T>, ttlMs = CACHE_TT
     }
     setLoading(true); setError(null);
     try {
-      const res = await fetcherRef.current();
+      let promise = inFlightRequests.get(key);
+      if (!promise || skipCache) {
+        promise = fetcherRef.current().finally(() => {
+          inFlightRequests.delete(key);
+        });
+        inFlightRequests.set(key, promise);
+      }
+      const res = await promise;
       if (!mountedRef.current || requestId !== requestIdRef.current) return;
       const result = Array.isArray(res) ? (res as T) : ((res as { data?: T })?.data ?? ([] as unknown as T));
       cache.set(key, { data: result, timestamp: Date.now() });
@@ -603,13 +629,13 @@ function useApiCache<T>(key: string, fetcher: () => Promise<T>, ttlMs = CACHE_TT
     } finally {
       if (mountedRef.current && requestId === requestIdRef.current) setLoading(false);
     }
-  }, [key, ttlMs]);
+  }, [key, enabled, ttlMs]);
 
   useEffect(() => {
     mountedRef.current = true;
-    void fetchData();
+    if (enabled) void fetchData();
     return () => { mountedRef.current = false; requestIdRef.current += 1; };
-  }, [fetchData]);
+  }, [fetchData, enabled]);
 
   const refresh = useCallback(() => { cache.delete(key); return fetchData(true); }, [fetchData, key]);
   return { data, loading, error, refresh };
@@ -647,12 +673,12 @@ const StatusPill = memo(function StatusPill({ status }: { status?: string | null
 });
 
 const StatCardSkeleton = memo(() => (
-  <div className="flex items-start gap-3 rounded-2xl border border-slate-200/80 bg-white p-4">
-    <div className="h-10 w-10 shrink-0 animate-pulse rounded-xl bg-slate-200" />
-    <div className="flex-1 space-y-2">
+  <div className="flex min-h-[88px] items-start justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+    <div className="min-w-0 flex-1 space-y-2">
       <div className="h-3 w-20 animate-pulse rounded bg-slate-200" />
-      <div className="h-6 w-16 animate-pulse rounded bg-slate-200" />
+      <div className="h-7 w-24 animate-pulse rounded bg-slate-200" />
     </div>
+    <div className="h-10 w-10 shrink-0 animate-pulse rounded-xl bg-slate-100" />
   </div>
 ));
 StatCardSkeleton.displayName = 'StatCardSkeleton';
@@ -673,10 +699,10 @@ const StatCard = memo(function StatCard({
 }: { icon: React.ElementType; label: string; value: string | number; accent?: Accent; prefix?: string }) {
   const s = ACCENTS[accent];
   return (
-    <div className="group relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300/80 hover:shadow-[0_8px_24px_-12px_rgba(15,23,42,0.15)]">
+    <div className="group relative min-h-[88px] overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300/80 hover:shadow-[0_8px_24px_-12px_rgba(15,23,42,0.15)]">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">{label}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-600">{label}</p>
           <p className="mt-2 truncate text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">{prefix}{value}</p>
         </div>
         <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${s.bg} ring-1 ${s.ring}`}>
@@ -857,9 +883,9 @@ function EmptyTab({ icon: Icon, title, subtitle }: { icon: React.ElementType; ti
 const createEmptyForm = (): CustomerFormData => ({
   name: '', type: 'customer', company_type: '', email: '', contact_no: '', contact_person: '',
   gst_number: '', registration_type: '', pan: '',
-  billing_street: '', billing_landmark: '', billing_city: '', billing_state: '',
+  billing_street: '', billing_landmark: '', billing_city: DEFAULT_DISTRICT, billing_state: DEFAULT_STATE,
   billing_country: 'India', billing_pincode: '',
-  shipping_street: '', shipping_landmark: '', shipping_city: '', shipping_state: '',
+  shipping_street: '', shipping_landmark: '', shipping_city: DEFAULT_DISTRICT, shipping_state: DEFAULT_STATE,
   shipping_country: 'India', shipping_pincode: '',
   eway_bill_distance: '', group_id: '', opening_balance: '', credit_limit: '',
   due_days: '', outstanding_amount: '', fax: '', website: '', note: '', license_no: '',
@@ -912,8 +938,10 @@ export function CustomersPage() {
   }, [filtersOpen]);
 
   /* Search */
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const initialSearch = searchParams.get('search') || '';
+  const [searchInput, setSearchInput] = useState(initialSearch);
+  const [search, setSearch] = useState(initialSearch.trim().toLowerCase());
 
   /* Pagination */
   const [page, setPage] = useState(1);
@@ -965,11 +993,11 @@ export function CustomersPage() {
   const [lookingUp, setLookingUp] = useState(false);
 
   const { data: customers, loading: custLoading, error: custError, refresh: refreshCustomers } =
-    useApiCache<Customer[]>('customers', () => apiClient.getCustomers());
-  const { data: companies } = useApiCache<Company[]>('companies', () => apiClient.getCompanies());
-  const { data: branches } = useApiCache<Branch[]>('branches', () => apiClient.getBranches());
+    useApiCache<Customer[]>('customers', () => apiClient.getCustomers(), true);
+  const { data: companies } = useApiCache<Company[]>('companies', () => apiClient.getCompanies(), filtersOpen || isPanelOpen);
+  const { data: branches } = useApiCache<Branch[]>('branches', () => apiClient.getBranches(), filtersOpen || isPanelOpen);
   const { data: customerGroups, refresh: refreshGroups } = useApiCache<CustomerGroup[]>(
-    'customerGroups', () => apiClient.getCustomerGroups(),
+    'customerGroups', () => apiClient.getCustomerGroups(), isPanelOpen,
   );
 
   useEffect(() => {
@@ -1693,19 +1721,19 @@ export function CustomersPage() {
             </div>
             <div className="relative mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">Total outstanding</p>
+                <p className="text-[10px] font-medium uppercase tracking-wide text-slate-200">Total outstanding</p>
                 <p className="mt-1 text-sm font-bold text-rose-300">{custLoading ? '…' : formatCurrency(summary.totalOutstanding)}</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">From customers</p>
+                <p className="text-[10px] font-medium uppercase tracking-wide text-slate-200">From customers</p>
                 <p className="mt-1 text-sm font-bold text-emerald-300">{custLoading ? '…' : formatCurrency(summary.outstandingCustomers)}</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">From dealers</p>
+                <p className="text-[10px] font-medium uppercase tracking-wide text-slate-200">From dealers</p>
                 <p className="mt-1 text-sm font-bold text-violet-300">{custLoading ? '…' : formatCurrency(summary.outstandingDealers)}</p>
               </div>
               <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-                <p className="text-[10px] uppercase tracking-wide text-slate-400">From distributors</p>
+                <p className="text-[10px] font-medium uppercase tracking-wide text-slate-200">From distributors</p>
                 <p className="mt-1 text-sm font-bold text-teal-300">{custLoading ? '…' : formatCurrency(summary.outstandingDistributors)}</p>
               </div>
             </div>
@@ -1805,7 +1833,7 @@ export function CustomersPage() {
                     <div className="space-y-4 p-4">
                       {/* Date */}
                       <div>
-                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Date Range</label>
+                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600">Date Range</label>
                         <div className="relative">
                           <select aria-label="Date range" value={datePreset}
                             onChange={(e) => setDatePreset(e.target.value as DatePreset)}
@@ -1819,7 +1847,7 @@ export function CustomersPage() {
                             <input type="date" aria-label="From" value={customFrom}
                               onChange={(e) => setCustomFrom(e.target.value)}
                               className="h-9 flex-1 rounded-lg border border-slate-200 px-2.5 text-sm" />
-                            <span className="text-xs text-slate-400">to</span>
+                            <span className="text-xs text-slate-500 font-medium">to</span>
                             <input type="date" aria-label="To" value={customTo}
                               onChange={(e) => setCustomTo(e.target.value)}
                               className="h-9 flex-1 rounded-lg border border-slate-200 px-2.5 text-sm" />
@@ -1828,7 +1856,7 @@ export function CustomersPage() {
                       </div>
 
                       <div>
-                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Type</label>
+                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600">Type</label>
                         <div className="relative">
                           <select aria-label="Type" value={filterType}
                             onChange={(e) => setFilterType(e.target.value)}
@@ -1840,7 +1868,7 @@ export function CustomersPage() {
                       </div>
 
                       <div>
-                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Company</label>
+                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600">Company</label>
                         <div className="relative">
                           <select aria-label="Company" value={filterCompany}
                             onChange={(e) => { setFilterCompany(e.target.value); setFilterBranch('all'); }}
@@ -1853,7 +1881,7 @@ export function CustomersPage() {
                       </div>
 
                       <div>
-                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Branch</label>
+                        <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600">Branch</label>
                         <div className="relative">
                           <select aria-label="Branch" value={filterBranch}
                             onChange={(e) => setFilterBranch(e.target.value)}
@@ -1867,7 +1895,7 @@ export function CustomersPage() {
 
                       {activeFilterCount > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3">
-                          <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-400">Active:</span>
+                          <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-600">Active:</span>
                           {datePreset !== 'all' && (
                             <span className="inline-flex items-center rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                               {DATE_PRESETS.find((p) => p.value === datePreset)?.label}
@@ -1966,7 +1994,7 @@ export function CustomersPage() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Rows</span>
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">Rows</span>
                 <div className="relative">
                   <select value={String(pageSize)} onChange={(e) => setPageSize(Number(e.target.value))}
                     aria-label="Rows per page"
@@ -2681,11 +2709,17 @@ export function CustomersPage() {
                     <p className="mt-1 text-[10px] text-slate-400 text-right">{formData.billing_street.length} / {LIMITS.addressMax}</p>
                   </div>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <FormTextField label="City" field="billing_city" required
-                      value={formData.billing_city} hasError={formErrors.billing_city}
-                      onChange={handleFieldChange} maxLength={LIMITS.cityMax} />
-                    <FormTextField label="State" field="billing_state"
-                      value={formData.billing_state} onChange={handleFieldChange} maxLength={LIMITS.stateMax} />
+                    <StateDistrictSelect
+                      layout="contents"
+                      stateValue={formData.billing_state}
+                      districtValue={formData.billing_city}
+                      onStateChange={(val) => setFormData((p) => ({ ...p, billing_state: val }))}
+                      onDistrictChange={(val) => setFormData((p) => ({ ...p, billing_city: val }))}
+                      stateLabel="State"
+                      districtLabel="City / District"
+                      districtRequired
+                      districtError={formErrors.billing_city}
+                    />
                     <FormTextField label="Country" field="billing_country"
                       value={formData.billing_country} onChange={handleFieldChange} maxLength={LIMITS.stateMax} />
                     <div>
@@ -2727,10 +2761,15 @@ export function CustomersPage() {
                           maxLength={LIMITS.addressMax} />
                       </div>
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                        <FormTextField label="City" field="shipping_city"
-                          value={formData.shipping_city} onChange={handleFieldChange} maxLength={LIMITS.cityMax} />
-                        <FormTextField label="State" field="shipping_state"
-                          value={formData.shipping_state} onChange={handleFieldChange} maxLength={LIMITS.stateMax} />
+                        <StateDistrictSelect
+                          layout="contents"
+                          stateValue={formData.shipping_state}
+                          districtValue={formData.shipping_city}
+                          onStateChange={(val) => setFormData((p) => ({ ...p, shipping_state: val }))}
+                          onDistrictChange={(val) => setFormData((p) => ({ ...p, shipping_city: val }))}
+                          stateLabel="State"
+                          districtLabel="City / District"
+                        />
                         <FormTextField label="Country" field="shipping_country"
                           value={formData.shipping_country} onChange={handleFieldChange} maxLength={LIMITS.stateMax} />
                         <div>
@@ -3158,12 +3197,16 @@ export function CustomersPage() {
         </Suspense>
       )}
 
-      <Customer360Modal
-        customerId={customer360Id}
-        isOpen={customer360Id !== null}
-        onClose={() => setCustomer360Id(null)}
-        onCustomerUpdated={() => void refreshCustomers()}
-      />
+      {customer360Id !== null && (
+        <Suspense fallback={null}>
+          <Customer360Modal
+            customerId={customer360Id}
+            isOpen={true}
+            onClose={() => setCustomer360Id(null)}
+            onCustomerUpdated={() => void refreshCustomers()}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

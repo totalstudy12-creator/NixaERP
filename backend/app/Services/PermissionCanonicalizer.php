@@ -191,6 +191,21 @@ class PermissionCanonicalizer
             'label'       => 'Assign User Roles',
             'description' => 'Assign or revoke security roles on user accounts',
         ],
+        'users.password.reset' => [
+            'group'       => 'User Administration',
+            'label'       => 'Reset User Password',
+            'description' => 'Initiate administrative password resets or issue temporary credentials',
+        ],
+        'users.password.manage' => [
+            'group'       => 'User Administration',
+            'label'       => 'Manage User Password Policy',
+            'description' => 'Force password changes and manage account credential policies',
+        ],
+        'users.password.audit' => [
+            'group'       => 'User Administration',
+            'label'       => 'View Password Audit Logs',
+            'description' => 'Inspect password change and reset audit event history',
+        ],
         'roles.view' => [
             'group'       => 'Roles & Permissions',
             'label'       => 'View Roles',
@@ -275,6 +290,26 @@ class PermissionCanonicalizer
             'group'       => 'Audit Logs',
             'label'       => 'Export Audit Logs',
             'description' => 'Export system audit trails to CSV or Excel',
+        ],
+        'system.monitoring.view' => [
+            'group'       => 'System Monitoring',
+            'label'       => 'View System Monitoring',
+            'description' => 'Inspect live system health, API telemetry, database performance, and error logs',
+        ],
+        'system.audit.view' => [
+            'group'       => 'System Monitoring',
+            'label'       => 'View Audit Trail',
+            'description' => 'Inspect business and security activity audit logs across all modules',
+        ],
+        'system.audit.export' => [
+            'group'       => 'System Monitoring',
+            'label'       => 'Export Audit Trail',
+            'description' => 'Export activity audit trails and security logs to CSV',
+        ],
+        'system.monitoring.manage' => [
+            'group'       => 'System Monitoring',
+            'label'       => 'Manage System Monitoring',
+            'description' => 'Acknowledge or resolve application errors and manage telemetry retention',
         ],
 
         // ==========================================
@@ -1107,6 +1142,11 @@ class PermissionCanonicalizer
             'label'       => 'Close Trip',
             'description' => 'Finalize completed trip and release vehicle and driver',
         ],
+        'delivery.trips.cancel' => [
+            'group'       => 'Logistics & Delivery',
+            'label'       => 'Cancel Trip',
+            'description' => 'Cancel planned or dispatched delivery trips and release fleet',
+        ],
         'delivery.routes.view' => [
             'group'       => 'Logistics & Delivery',
             'label'       => 'View Routes',
@@ -1226,6 +1266,14 @@ class PermissionCanonicalizer
         'edit profile'                  => 'profile.update',
         'profile:edit'                  => 'profile.update',
         'profile:change_password'       => 'profile.change_password',
+        'password.change.own'           => 'profile.change_password',
+        'change password'               => 'profile.change_password',
+        'password.reset.users'          => 'users.password.reset',
+        'reset user password'           => 'users.password.reset',
+        'password.manage.users'         => 'users.password.manage',
+        'manage user password'          => 'users.password.manage',
+        'password.view.audit'           => 'users.password.audit',
+        'view password audit'           => 'users.password.audit',
 
         // --- Settings & Audit ---
         'view settings'                 => 'settings.view',
@@ -1236,6 +1284,16 @@ class PermissionCanonicalizer
         'audit_logs.view'               => 'audit_logs.view',
         'export audit logs'             => 'audit_logs.export',
         'manage audit logs'             => 'audit_logs.export',
+        'system.monitoring.view'        => 'system.monitoring.view',
+        'monitoring.view'               => 'system.monitoring.view',
+        'view monitoring'               => 'system.monitoring.view',
+        'system.audit.view'             => 'system.audit.view',
+        'audit.view'                    => 'system.audit.view',
+        'view audit'                    => 'system.audit.view',
+        'system.audit.export'           => 'system.audit.export',
+        'audit.export'                  => 'system.audit.export',
+        'system.monitoring.manage'      => 'system.monitoring.manage',
+        'monitoring.manage'             => 'system.monitoring.manage',
 
         // --- Backup & Disaster Recovery ---
         'backup.view'                   => 'system.backups.view',

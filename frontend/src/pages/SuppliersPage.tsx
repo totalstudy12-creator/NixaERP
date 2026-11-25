@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle, Building2, CalendarDays, CheckCircle2,
   ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
@@ -11,6 +12,8 @@ import { apiClient } from '../api';
 import { useNotification } from '../components/NotificationContext';
 import { useAuthStore } from '../store/auth';
 import { addAppLog } from '../services/appLogger';
+import { StateDistrictSelect } from '../components/StateDistrictSelect';
+import { DEFAULT_STATE, DEFAULT_DISTRICT } from '../data/indiaLocations';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -267,14 +270,14 @@ const emptyForm = (): Form => ({
   pan: '',
   billing_street: '',
   billing_landmark: '',
-  billing_city: '',
-  billing_state: '',
+  billing_city: DEFAULT_DISTRICT,
+  billing_state: DEFAULT_STATE,
   billing_country: 'India',
   billing_pincode: '',
   shipping_street: '',
   shipping_landmark: '',
-  shipping_city: '',
-  shipping_state: '',
+  shipping_city: DEFAULT_DISTRICT,
+  shipping_state: DEFAULT_STATE,
   shipping_country: 'India',
   shipping_pincode: '',
   eway_bill_distance: '',
@@ -324,7 +327,8 @@ export function SuppliersPage() {
   const [error, setError] = useState<string | null>(null);
   const [apiDenied, setApiDenied] = useState(false);
 
-  const [search, setSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(searchParams.get('search') || '');
   const [company, setCompany] = useState('all');
   const [branch, setBranch] = useState('all');
   const [status, setStatus] = useState('all');
@@ -1565,8 +1569,17 @@ export function SuppliersPage() {
                 {field('Address', 'billing_street')}
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  {field('City', 'billing_city', 'text', true)}
-                  {field('State', 'billing_state')}
+                  <StateDistrictSelect
+                    layout="contents"
+                    stateValue={form.billing_state}
+                    districtValue={form.billing_city}
+                    onStateChange={(val) => setForm((x) => ({ ...x, billing_state: val }))}
+                    onDistrictChange={(val) => setForm((x) => ({ ...x, billing_city: val }))}
+                    stateLabel="State"
+                    districtLabel="City / District"
+                    districtRequired
+                    districtError={formErrors.billing_city}
+                  />
                   {field('Country', 'billing_country')}
                   {field('Pincode', 'billing_pincode')}
                 </div>
@@ -1607,8 +1620,15 @@ export function SuppliersPage() {
                   {field('Address', 'shipping_street')}
 
                   <div className="grid gap-4 sm:grid-cols-2">
-                    {field('City', 'shipping_city')}
-                    {field('State', 'shipping_state')}
+                    <StateDistrictSelect
+                      layout="contents"
+                      stateValue={form.shipping_state}
+                      districtValue={form.shipping_city}
+                      onStateChange={(val) => setForm((x) => ({ ...x, shipping_state: val }))}
+                      onDistrictChange={(val) => setForm((x) => ({ ...x, shipping_city: val }))}
+                      stateLabel="State"
+                      districtLabel="City / District"
+                    />
                     {field('Country', 'shipping_country')}
                     {field('Pincode', 'shipping_pincode')}
                   </div>

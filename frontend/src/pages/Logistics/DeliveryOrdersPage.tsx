@@ -32,6 +32,8 @@ import api from '../../api';
 import { useNotification } from '../../components/NotificationContext';
 import { usePermission } from '../../hooks/usePermission';
 import { useAuthStore } from '../../store/auth';
+import { SearchableSelect } from '../../components/SearchableSelect';
+import { BIHAR_DISTRICTS, DEFAULT_DISTRICT } from '../../data/indiaLocations';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -445,6 +447,7 @@ export const DeliveryOrdersPage: React.FC = () => {
   const [scheduleTime, setScheduleTime] = useState('10:00 AM - 01:00 PM');
   const [schedulePriority, setSchedulePriority] = useState<Priority>('normal');
   const [scheduleRemarks, setScheduleRemarks] = useState('');
+  const [scheduleReason, setScheduleReason] = useState('Customer requested date change');
   const [scheduleSubmitting, setScheduleSubmitting] = useState(false);
 
   /* ── Confirm modal ── */
@@ -470,7 +473,7 @@ export const DeliveryOrdersPage: React.FC = () => {
     recipientName: '',
     recipientPhone: '',
     town: 'Kashichak',
-    district: 'Nawada',
+    district: DEFAULT_DISTRICT,
     address: '',
     date: tomorrowLocalISO(),
     priority: 'normal' as Priority,
@@ -607,6 +610,7 @@ export const DeliveryOrdersPage: React.FC = () => {
     setScheduleTime(order.expected_delivery_time || '10:00 AM - 01:00 PM');
     setSchedulePriority((order.priority as Priority) || 'normal');
     setScheduleRemarks('');
+    setScheduleReason('Customer requested date change');
     setScheduleOpen(true);
   }, [canScheduleOrder, showError]);
 
@@ -616,23 +620,35 @@ export const DeliveryOrdersPage: React.FC = () => {
       showError('Invalid date', 'Please select a valid delivery date.');
       return;
     }
+    const isReschedule = scheduleOrder.status !== 'delivery_pending';
     setScheduleSubmitting(true);
     try {
-      await deliveryService.scheduleOrder(scheduleOrder.id, {
-        expected_delivery_date: scheduleDate,
-        expected_delivery_time: clampStr(scheduleTime, LIMITS.timeSlotMax),
-        priority: schedulePriority,
-        remarks: clampStr(scheduleRemarks, LIMITS.remarksMax),
-      });
-      showSuccess('Scheduled', `Delivery ${scheduleOrder.delivery_order_no} scheduled.`);
+      if (isReschedule) {
+        await deliveryService.rescheduleOrder(scheduleOrder.id, {
+          expected_delivery_date: scheduleDate,
+          expected_delivery_time: clampStr(scheduleTime, LIMITS.timeSlotMax),
+          priority: schedulePriority,
+          reason: scheduleReason,
+          remarks: clampStr(scheduleRemarks, LIMITS.remarksMax),
+        });
+        showSuccess('Rescheduled', `Delivery ${scheduleOrder.delivery_order_no} rescheduled to ${scheduleDate}.`);
+      } else {
+        await deliveryService.scheduleOrder(scheduleOrder.id, {
+          expected_delivery_date: scheduleDate,
+          expected_delivery_time: clampStr(scheduleTime, LIMITS.timeSlotMax),
+          priority: schedulePriority,
+          remarks: clampStr(scheduleRemarks, LIMITS.remarksMax),
+        });
+        showSuccess('Scheduled', `Delivery ${scheduleOrder.delivery_order_no} scheduled.`);
+      }
       setScheduleOpen(false);
       void fetchOrders();
     } catch (err) {
-      showError('Schedule failed', getApiErrorMessage(err, 'Could not update schedule.'));
+      showError(isReschedule ? 'Reschedule failed' : 'Schedule failed', getApiErrorMessage(err, 'Could not update schedule.'));
     } finally {
       setScheduleSubmitting(false);
     }
-  }, [scheduleOrder, scheduleDate, scheduleTime, schedulePriority, scheduleRemarks, showSuccess, showError, fetchOrders]);
+  }, [scheduleOrder, scheduleDate, scheduleTime, schedulePriority, scheduleReason, scheduleRemarks, showSuccess, showError, fetchOrders]);
 
   const openConfirmModal = useCallback(async (order: DeliveryOrder) => {
     if (!canConfirmDelivery) {
@@ -744,7 +760,7 @@ export const DeliveryOrdersPage: React.FC = () => {
       recipientName: '',
       recipientPhone: '',
       town: 'Kashichak',
-      district: 'Nawada',
+      district: DEFAULT_DISTRICT,
       address: '',
       date: tomorrowLocalISO(),
       priority: 'normal',
@@ -769,7 +785,7 @@ export const DeliveryOrdersPage: React.FC = () => {
       manual = !(PRESET_TOWNS as readonly string[]).includes(detectedTown);
     }
 
-    let district = 'Nawada';
+    let district = DEFAULT_DISTRICT;
     if (detectedDistrict && detectedDistrict.toLowerCase() !== 'bihar') {
       district = detectedDistrict;
     } else if (NALANDA_TOWNS.has(town)) {
@@ -1327,7 +1343,7 @@ export const DeliveryOrdersPage: React.FC = () => {
        * ════════════════════════════════════════════════════ */}
       {scheduleOpen && scheduleOrder && (
         <ModalShell
-          title="Schedule Delivery"
+          title={scheduleOrder.status !== 'delivery_pending' ? 'Reschedule Delivery' : 'Schedule Delivery'}
           subtitle={`#${scheduleOrder.delivery_order_no}`}
           icon={<FiCalendar size={18} />}
           onClose={() => !scheduleSubmitting && setScheduleOpen(false)}
@@ -1350,12 +1366,32 @@ export const DeliveryOrdersPage: React.FC = () => {
                 className="rounded-xl bg-indigo-600 font-semibold hover:bg-indigo-700"
               >
                 {scheduleSubmitting && <FiLoader className="mr-1.5 animate-spin" size={13} />}
-                {scheduleSubmitting ? 'Saving…' : 'Save Schedule'}
+                {scheduleSubmitting ? 'Saving…' : (scheduleOrder.status !== 'delivery_pending' ? 'Save Reschedule' : 'Save Schedule')}
               </Button>
             </div>
           }
         >
           <div className="space-y-3">
+            {scheduleOrder.status !== 'delivery_pending' && (
+              <div>
+                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Reason for rescheduling *
+                </label>
+                <select
+                  value={scheduleReason}
+                  onChange={(e) => setScheduleReason(e.target.value)}
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
+                >
+                  <option value="Customer requested date change">Customer requested date change</option>
+                  <option value="Customer unavailable at previous attempt">Customer unavailable at previous attempt</option>
+                  <option value="Delivery address updated">Delivery address updated</option>
+                  <option value="Vehicle breakdown / capacity adjustment">Vehicle breakdown / capacity adjustment</option>
+                  <option value="Weather or road condition delay">Weather or road condition delay</option>
+                  <option value="Goods preparation / warehouse delay">Goods preparation / warehouse delay</option>
+                  <option value="Other reason">Other reason</option>
+                </select>
+              </div>
+            )}
             <div>
               <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 Expected delivery date *
@@ -1806,7 +1842,7 @@ export const DeliveryOrdersPage: React.FC = () => {
                         setForm((p) => ({ ...p, manualTown: true, town: '' }));
                         return;
                       }
-                      let district = 'Nawada';
+                      let district = DEFAULT_DISTRICT;
                       if (NALANDA_TOWNS.has(v)) district = 'Nalanda';
                       else if (GAYA_TOWNS.has(v)) district = 'Gaya';
                       setForm((p) => ({ ...p, town: v, district }));
@@ -1820,19 +1856,15 @@ export const DeliveryOrdersPage: React.FC = () => {
                   </select>
                 )}
               </div>
-              <div>
-                <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  District *
-                </label>
-                <input
-                  type="text"
-                  value={form.district}
-                  onChange={(e) => setForm((p) => ({ ...p, district: clampStr(e.target.value, LIMITS.districtMax) }))}
-                  maxLength={LIMITS.districtMax}
-                  placeholder="District"
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
-                />
-              </div>
+              <SearchableSelect
+                label="District"
+                required
+                value={form.district || DEFAULT_DISTRICT}
+                onChange={(v) => setForm((p) => ({ ...p, district: v }))}
+                options={BIHAR_DISTRICTS}
+                placeholder="Select district"
+                searchPlaceholder="Search Bihar district..."
+              />
             </div>
 
             {/* Address */}

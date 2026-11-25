@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Domain\Sales\Actions\DeductInvoiceStockAction;
 use App\Http\Controllers\Controller;
 use App\Models\Invoice;
 use App\Models\InvoiceItem;
@@ -9,6 +10,8 @@ use App\Models\Product;
 use App\Models\ProductWarehouseStock;
 use App\Models\StockMovement;
 use App\Models\Warehouse;
+use App\Services\TenantContext;
+use App\Services\IdempotencyService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -285,18 +288,19 @@ class InvoiceController extends Controller
     {
         $query = Invoice::query();
 
-        if ($request->filled('company_id')) {
-            $query->where(
-                'invoices.company_id',
-                (int) $request->input('company_id')
-            );
+        $user = $request->user() ?? Auth::user();
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null,
+            $user
+        );
+
+        if ($scopedCompanyId !== null) {
+            $query->where('invoices.company_id', $scopedCompanyId);
         }
 
-        if ($request->filled('branch_id')) {
-            $query->where(
-                'invoices.branch_id',
-                (int) $request->input('branch_id')
-            );
+        if ($scopedBranchId !== null) {
+            $query->where('invoices.branch_id', $scopedBranchId);
         }
 
         if ($request->filled('customer_id')) {
@@ -407,6 +411,24 @@ class InvoiceController extends Controller
                 '<=',
                 $request->input('date_to')
             );
+        }
+
+        if (!$request->filled('date_from') && !$request->filled('date_to')) {
+            $fyParam = $request->input('financial_year') ?? $request->input('fy') ?? $request->header('X-Financial-Year');
+            if ($fyParam && strtolower(trim((string) $fyParam)) !== 'all' && strtolower(trim((string) $fyParam)) !== 'all time') {
+                $fyRange = \App\Services\FinancialYearService::getFinancialYearRange($fyParam);
+                if (!$fyRange['is_all']) {
+                    $query->whereDate(
+                        DB::raw('COALESCE(invoices.invoice_date, invoices.created_at)'),
+                        '>=',
+                        $fyRange['start_date']
+                    )->whereDate(
+                        DB::raw('COALESCE(invoices.invoice_date, invoices.created_at)'),
+                        '<=',
+                        $fyRange['end_date']
+                    );
+                }
+            }
         }
 
         if ($request->filled('due_from')) {
@@ -650,7 +672,21 @@ class InvoiceController extends Controller
         $actorName  = $actorUser?->name;
         $actorEmail = $actorUser?->email;
 
-        return DB::transaction(function () use (
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null,
+            $actorUser
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null && empty($data['branch_id'])) {
+            $data['branch_id'] = $scopedBranchId;
+        }
+
+        $idempotencyKey = $request->header('X-Idempotency-Key') ?? $request->input('idempotency_key');
+
+        return IdempotencyService::run($idempotencyKey, 'invoices.store', function () use (
             $data,
             $autoDeductStock,
             $explicitWarehouseId,
@@ -658,6 +694,14 @@ class InvoiceController extends Controller
             $actorName,
             $actorEmail
         ) {
+            return DB::transaction(function () use (
+                $data,
+                $autoDeductStock,
+                $explicitWarehouseId,
+                $actorId,
+                $actorName,
+                $actorEmail
+            ) {
             $invoice = Invoice::create($data);
 
             $subtotal = 0;
@@ -810,6 +854,7 @@ class InvoiceController extends Controller
                 'customer',
                 'items.product',
             ]);
+            });
         });
     }
 
@@ -818,6 +863,8 @@ class InvoiceController extends Controller
      */
     public function show(Invoice $invoice)
     {
+        TenantContext::authorize($invoice);
+
         return response()->json(
             $invoice->load([
                 'company',
@@ -850,6 +897,16 @@ class InvoiceController extends Controller
         Request $request,
         Invoice $invoice
     ) {
+        TenantContext::authorize($invoice);
+        $user = $request->user() ?? Auth::user();
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null,
+            $user
+        );
+        if ($scopedCompanyId !== null) {
+            $request->merge(['company_id' => $scopedCompanyId]);
+        }
         $data = $request->validate([
             'company_id' => [
                 'required',
@@ -1243,6 +1300,8 @@ class InvoiceController extends Controller
      */
     public function destroy(Invoice $invoice)
     {
+        TenantContext::authorize($invoice);
+
         $actorId    = Auth::id();
         $actorName  = Auth::user()?->name;
         $actorEmail = Auth::user()?->email;
@@ -1627,76 +1686,7 @@ class InvoiceController extends Controller
      */
     private function deductInvoiceStock(Invoice $invoice, ?int $explicitWarehouseId = null): void
     {
-        $invoice->loadMissing('items');
-
-        if ($invoice->items->isEmpty()) {
-            return;
-        }
-
-        $companyId     = (int) $invoice->company_id;
-        $branchId      = $invoice->branch_id ? (int) $invoice->branch_id : null;
-        $warehouseId   = $explicitWarehouseId ?: $this->resolveWarehouseId($invoice);
-        $businessDate  = $this->invoiceBusinessDate($invoice);
-
-        foreach ($invoice->items as $item) {
-            if (empty($item->product_id)) {
-                continue;
-            }
-
-            $product = Product::lockForUpdate()->find($item->product_id);
-
-            if (! $product) {
-                continue;
-            }
-
-            $qty = (float) $item->quantity;
-
-            if ($qty <= 0) {
-                continue;
-            }
-
-            $stockBefore = (float) ($product->stock_quantity ?? 0);
-            $stockAfter  = $stockBefore - $qty;
-
-            $product->stock_quantity = $stockAfter;
-            $product->save();
-
-            StockMovement::create([
-                'product_id'       => $product->id,
-                'warehouse_id'     => $warehouseId,
-                'company_id'       => $companyId,
-                'branch_id'        => $branchId,
-                'transaction_type' => 'OUT',
-                'reference_type'   => 'sale',
-                'reference_id'     => $invoice->id,
-                'quantity'         => $qty,
-                'unit_price'       => (float) $item->unit_price,
-                'stock_before'     => $stockBefore,
-                'stock_after'      => $stockAfter,
-                'remark'           => 'Invoice #' . $invoice->invoice_no,
-                'transaction_date' => $businessDate,
-                'created_by'       => Auth::id(),
-            ]);
-
-            if ($warehouseId) {
-                $whStock = ProductWarehouseStock::getOrCreateStock(
-                    $product->id,
-                    $warehouseId,
-                    $companyId,
-                    $branchId
-                );
-
-                $whStock->quantity = max(
-                    0,
-                    (float) ($whStock->quantity ?? 0) - $qty
-                );
-                $whStock->available_quantity = max(
-                    0,
-                    (float) ($whStock->available_quantity ?? 0) - $qty
-                );
-                $whStock->save();
-            }
-        }
+        app(DeductInvoiceStockAction::class)->execute($invoice, $explicitWarehouseId);
     }
 
     /**

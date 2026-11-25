@@ -1,0 +1,1 @@
+import{t as e}from"./vendor-react-Dj22nCej.js";import{n as t}from"./index-D0dtsqBv.js";var n=e();function r(){return(0,n.jsx)(t,{title:`Banner / Poster Studio`,description:`Design marketing banners, posters, and promotional assets.`})}export{r as BannerPosterPage};

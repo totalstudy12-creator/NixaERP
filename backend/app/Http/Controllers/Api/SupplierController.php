@@ -4,38 +4,76 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Supplier;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 
 class SupplierController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        return Supplier::with(['company', 'branch', 'group', 'parent'])
-            ->orderBy('name')
-            ->paginate(1000);   // fetch all for frontend filtering
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
+        $query = Supplier::with(['company', 'branch', 'group', 'parent'])->orderBy('name');
+
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
+        }
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
+        }
+
+        return $query->paginate(1000);   // fetch all for frontend filtering
     }
 
     public function store(Request $request)
     {
         $data = $request->validate($this->rules());
+
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($data['company_id']) ? (int) $data['company_id'] : null,
+            isset($data['branch_id']) ? (int) $data['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null && empty($data['branch_id'])) {
+            $data['branch_id'] = $scopedBranchId;
+        }
+
         $supplier = Supplier::create($data);
         return response()->json($supplier->load(['company', 'branch', 'group', 'parent']), 201);
     }
 
     public function show(Supplier $supplier)
     {
+        TenantContext::authorize($supplier);
         return $supplier->load(['company', 'branch', 'group', 'parent']);
     }
 
     public function update(Request $request, Supplier $supplier)
     {
+        TenantContext::authorize($supplier);
+
         $data = $request->validate($this->rules());
+
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($data['company_id']) ? (int) $data['company_id'] : null,
+            isset($data['branch_id']) ? (int) $data['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+
         $supplier->update($data);
         return $supplier->fresh(['company', 'branch', 'group', 'parent']);
     }
 
     public function destroy(Supplier $supplier)
     {
+        TenantContext::authorize($supplier);
         $supplier->delete();
         return response()->noContent();
     }

@@ -74,7 +74,7 @@ class GeminiProvider implements AiProviderInterface
             $payload['systemInstruction'] = $systemInstruction;
         }
 
-        $modelsToTry = array_unique([$model, 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-3.5-flash']);
+        $modelsToTry = array_unique(array_filter([$model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash']));
         $lastError = null;
 
         // Verify TLS certificate in production; allow dev override only if explicitly configured

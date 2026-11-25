@@ -16,10 +16,11 @@ class AuditLogController extends Controller
     {
         $filters = $request->validate([
             'limit'         => ['sometimes', 'integer', 'min:1', 'max:1000'],
+            'per_page'      => ['sometimes', 'integer', 'min:1', 'max:100'],
             'page'          => ['sometimes', 'integer', 'min:1'],
             'module'        => ['sometimes', 'string', 'max:100'],
             'action'        => ['sometimes', 'string', 'max:160'],
-            'status'        => ['sometimes', 'in:success,error,info,warning'],
+            'status'        => ['sometimes', 'string', 'max:30'],
             'user_id'       => ['sometimes', 'integer', 'min:1'],
             'company_id'    => ['sometimes', 'integer'],
             'branch_id'     => ['sometimes', 'integer'],
@@ -38,10 +39,10 @@ class AuditLogController extends Controller
 
         $query = AuditLog::query()
             ->when(! $canViewAll, fn ($q) => $q->where('user_id', $actor->id))
+            ->when($canViewAll && isset($filters['user_id']), fn ($q) => $q->where('user_id', $filters['user_id']))
             ->when(isset($filters['module']), fn ($q) => $q->where('module', $filters['module']))
             ->when(isset($filters['action']), fn ($q) => $q->where('action', 'like', "%{$filters['action']}%"))
             ->when(isset($filters['status']), fn ($q) => $q->where('status', $filters['status']))
-            ->when($canViewAll && isset($filters['user_id']), fn ($q) => $q->where('user_id', $filters['user_id']))
             ->when(isset($filters['company_id']), fn ($q) => $q->where('company_id', $filters['company_id']))
             ->when(isset($filters['branch_id']), fn ($q) => $q->where('branch_id', $filters['branch_id']))
             ->when(isset($filters['resource_type']), fn ($q) => $q->where('resource_type', $filters['resource_type']))
@@ -62,6 +63,23 @@ class AuditLogController extends Controller
             });
         }
 
+        // Support both paginated response and legacy limit
+        if ($request->has('per_page') || $request->has('page')) {
+            $perPage = min((int) ($request->input('per_page', 25)), 100);
+            $paginated = $query->orderByDesc('created_at')->orderByDesc('id')->paginate($perPage);
+
+            return response()->json([
+                'success' => true,
+                'data'    => collect($paginated->items())->map(fn (AuditLog $log) => $this->serialize($log))->values(),
+                'meta'    => [
+                    'current_page' => $paginated->currentPage(),
+                    'last_page'    => $paginated->lastPage(),
+                    'per_page'     => $paginated->perPage(),
+                    'total'        => $paginated->total(),
+                ],
+            ]);
+        }
+
         $logs = $query->orderByDesc('created_at')
             ->orderByDesc('id')
             ->limit($filters['limit'] ?? 1000)
@@ -73,6 +91,13 @@ class AuditLogController extends Controller
     public function show(int $id): JsonResponse
     {
         $log = AuditLog::findOrFail($id);
+        $actor = request()->user();
+        $canViewAll = $actor->roles()->whereIn('name', ['Admin', 'Super Admin'])->exists();
+
+        if (!$canViewAll && $log->user_id !== $actor->id) {
+            return response()->json(['message' => 'Unauthorized audit log scope.'], 403);
+        }
+
         return response()->json([
             'success' => true,
             'data'    => $this->serialize($log),
@@ -84,7 +109,7 @@ class AuditLogController extends Controller
         $validated = $request->validate([
             'module'  => ['required', 'string', 'max:100'],
             'action'  => ['required', 'string', 'max:160'],
-            'status'  => ['required', 'in:success,error,info,warning'],
+            'status'  => ['required', 'in:success,error,info,warning,denied'],
             'message' => ['required', 'string', 'max:10000'],
         ]);
 
@@ -123,17 +148,26 @@ class AuditLogController extends Controller
     }
 
     /**
-     * Export Audit Trail to CSV with formula injection defense.
+     * Export Audit Trail to CSV with formula injection defense and export audit tracking.
      */
     public function exportCsv(Request $request): StreamedResponse
     {
         $isAuthorized = $request->user()->roles()
             ->whereIn('name', ['Admin', 'Super Admin'])
-            ->exists() || $request->user()->hasPermission('audit.export');
+            ->exists() || $request->user()->hasPermission('system.audit.export') || $request->user()->hasPermission('audit.export');
 
         if (! $isAuthorized) {
             abort(403, 'Unauthorized to export audit trails.');
         }
+
+        AuditLogger::log(
+            module: 'security',
+            action: 'audit.exported',
+            status: 'success',
+            message: "Audit logs exported to CSV by {$request->user()->email}",
+            actor: $request->user(),
+            request: $request
+        );
 
         $filename = 'audit_logs_' . date('Y-m-d_His') . '.csv';
 
@@ -149,7 +183,7 @@ class AuditLogController extends Controller
             $handle = fopen('php://output', 'w');
             fputcsv($handle, [
                 'Event ID', 'Timestamp', 'Module', 'Action', 'Status', 'User Name',
-                'User Email', 'IP Address', 'Resource Type', 'Resource ID', 'Message',
+                'User Email', 'Role', 'IP Address', 'HTTP Method', 'Route Path', 'Resource Type', 'Resource ID', 'Message',
             ]);
 
             AuditLog::query()
@@ -164,7 +198,10 @@ class AuditLogController extends Controller
                             $log->status,
                             $this->sanitizeCell($log->user_name),
                             $this->sanitizeCell($log->user_email),
+                            $this->sanitizeCell($log->user_role),
                             $log->ip_address,
+                            $log->http_method,
+                            $this->sanitizeCell($log->route_path),
                             $this->sanitizeCell($log->resource_type),
                             $this->sanitizeCell($log->resource_id),
                             $this->sanitizeCell($log->message),
@@ -209,14 +246,20 @@ class AuditLogController extends Controller
                 'id'    => $log->user_id,
                 'name'  => $log->user_name,
                 'email' => $log->user_email,
+                'role'  => $log->user_role,
             ],
             'user_id'         => $log->user_id,
             'user_name'       => $log->user_name,
             'user_email'      => $log->user_email,
+            'user_role'       => $log->user_role,
             'ip_address'      => $log->ip_address,
             'user_agent'      => $log->user_agent,
+            'http_method'     => $log->http_method,
+            'route_path'      => $log->route_path,
             'request_id'      => $log->request_id,
             'reason'          => $log->reason,
+            'tamper_hash'     => $log->tamper_hash,
+            'is_tampered'     => (bool) $log->is_tampered,
         ];
     }
 }

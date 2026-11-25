@@ -1,0 +1,12 @@
+# NixaERP Business OS
+
+> Next-generation Enterprise Resource Planning and Operations Platform.
+
+## Core Capabilities
+- [Sales & Invoicing](/invoices): Create and manage customer invoices, quotations, and credit notes.
+- [Inventory & Warehouses](/inventory): Manage multi-warehouse stock balances, SKUs, and stock transfers.
+- [Finance & Banking](/bank-cash): Double-entry journal entries, bank reconciliations, and cash drawer sessions.
+- [Purchasing](/purchase): Vendor procurement, bills, and payment records.
+- [Human Resources](/hr-payroll): Employee directory, shifts, attendance, and payroll processing.
+- [Logistics & Fleet](/deliveries): Fleet route planning, trips, drivers, and delivery tracking.
+- [Enterprise AI Assistant](/ai-assistant): Natural language intelligence, voice interactions, and business metrics.

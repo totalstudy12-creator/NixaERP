@@ -1,9 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense, lazy } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import clsx from 'clsx';
 import { Navbar } from './Navbar';
 import { Sidebar } from './Sidebar';
-import { FloatingVoiceAgent } from './FloatingVoiceAgent';
+
+const FloatingVoiceAgent = lazy(() =>
+  import('./FloatingVoiceAgent').then((m) => ({ default: m.FloatingVoiceAgent }))
+);
 
 export function AppLayout() {
   const location = useLocation();
@@ -34,7 +37,15 @@ export function AppLayout() {
           )}
         >
           <div className="mx-auto w-full max-w-[1600px]">
-            <Outlet />
+            <Suspense
+              fallback={
+                <div className="flex min-h-[400px] items-center justify-center">
+                  <div className="h-8 w-8 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent" />
+                </div>
+              }
+            >
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>
@@ -45,7 +56,11 @@ export function AppLayout() {
         </div>
       </footer>
 
-      {!isAiAssistantPage && <FloatingVoiceAgent />}
+      {!isAiAssistantPage && (
+        <Suspense fallback={null}>
+          <FloatingVoiceAgent />
+        </Suspense>
+      )}
     </div>
   );
 }

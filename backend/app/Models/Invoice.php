@@ -22,6 +22,8 @@ class Invoice extends Model
         'status',
         'due_date',
         'paid_at',
+        'paid_amount',
+        'payment_amount',
         'notes',
 
         'customer_name',

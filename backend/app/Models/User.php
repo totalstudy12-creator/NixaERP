@@ -19,6 +19,7 @@ class User extends Authenticatable
         'location', 'timezone', 'bio', 'avatar_url', 'company_id', 'branch_id',
         'status', 'banned_at', 'banned_until', 'banned_reason', 'banned_by_user_id',
         'failed_login_count', 'last_failed_login_at', 'lockout_until', 'last_login_at', 'last_login_ip',
+        'password_changed_at', 'must_change_password',
     ];
 
     protected $hidden = ['password', 'remember_token', 'two_factor_secret'];
@@ -40,6 +41,8 @@ class User extends Authenticatable
             'last_failed_login_at'    => 'datetime',
             'lockout_until'           => 'datetime',
             'last_login_at'           => 'datetime',
+            'password_changed_at'     => 'datetime',
+            'must_change_password'    => 'boolean',
         ];
     }
 
@@ -194,6 +197,11 @@ class User extends Authenticatable
         return $this->hasMany(UserSession::class)->where('is_active', true);
     }
 
+    public function passwordHistories()
+    {
+        return $this->hasMany(PasswordHistory::class)->orderByDesc('created_at');
+    }
+
     public function banHistories()
     {
         return $this->hasMany(UserBanHistory::class)->orderByDesc('created_at');
@@ -223,5 +231,38 @@ class User extends Authenticatable
     public function isLockedOut(): bool
     {
         return $this->lockout_until !== null && now()->lt($this->lockout_until);
+    }
+
+    public function canAccessCompany(?int $companyId): bool
+    {
+        if ($companyId === null) {
+            return true;
+        }
+        if ($this->hasRole('Admin') || $this->hasRole('Super Admin')) {
+            return true;
+        }
+        if (!$this->company_id) {
+            return true;
+        }
+        return (int) $this->company_id === (int) $companyId;
+    }
+
+    public function canAccessBranch(?int $branchId): bool
+    {
+        if ($branchId === null) {
+            return true;
+        }
+        if ($this->hasRole('Admin') || $this->hasRole('Super Admin')) {
+            return true;
+        }
+        if (!$this->branch_id) {
+            return true;
+        }
+        return (int) $this->branch_id === (int) $branchId;
+    }
+
+    public function canAccessWarehouse(?int $warehouseId): bool
+    {
+        return \App\Services\TenantContext::canAccessWarehouse($warehouseId, $this);
     }
 }

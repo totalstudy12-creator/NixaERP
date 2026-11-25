@@ -18,6 +18,8 @@ import { useAuthStore } from '../store/auth';
 const Offcanvas = lazy(() =>
   import('../components/Offcanvas').then((m) => ({ default: m.Offcanvas })),
 );
+import { StateDistrictSelect } from '../components/StateDistrictSelect';
+import { DEFAULT_STATE, DEFAULT_DISTRICT } from '../data/indiaLocations';
 
 /* ────────────────────────────────────────────────────────────────────────────
  * Constants & primitives
@@ -632,9 +634,9 @@ const createInitialForm = (): InvoiceFormData => ({
 const createInitialCustomer = (): CustomerFormData => ({
   name: '', type: 'customer', company_type: '', email: '', contact_no: '', contact_person: '',
   gst_number: '', registration_type: '', pan: '',
-  billing_street: '', billing_landmark: '', billing_city: '', billing_state: '',
+  billing_street: '', billing_landmark: '', billing_city: DEFAULT_DISTRICT, billing_state: DEFAULT_STATE,
   billing_country: 'India', billing_pincode: '',
-  shipping_street: '', shipping_landmark: '', shipping_city: '', shipping_state: '',
+  shipping_street: '', shipping_landmark: '', shipping_city: DEFAULT_DISTRICT, shipping_state: DEFAULT_STATE,
   shipping_country: 'India', shipping_pincode: '',
   eway_bill_distance: '', group_id: '', opening_balance: '', credit_limit: '',
   due_days: '', outstanding_amount: '', fax: '', website: '', note: '', license_no: '',
@@ -1833,15 +1835,14 @@ export function CreateInvoicePage() {
                     className={inputBase}
                   />
                   <div className="grid grid-cols-2 gap-3">
-                    <input
-                      type="text" value={form.billing_city} placeholder="City"
-                      onChange={(e) => updateForm('billing_city', sanitizeText(e.target.value, LIMITS.SHORT))}
-                      maxLength={LIMITS.SHORT} className={inputBase}
-                    />
-                    <input
-                      type="text" value={form.billing_state} placeholder="State"
-                      onChange={(e) => updateForm('billing_state', sanitizeText(e.target.value, LIMITS.SHORT))}
-                      maxLength={LIMITS.SHORT} className={inputBase}
+                    <StateDistrictSelect
+                      layout="contents"
+                      stateValue={form.billing_state}
+                      districtValue={form.billing_city}
+                      onStateChange={(v) => updateForm('billing_state', v)}
+                      onDistrictChange={(v) => updateForm('billing_city', v)}
+                      stateLabel="State"
+                      districtLabel="City / District"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -1879,15 +1880,14 @@ export function CreateInvoicePage() {
                       maxLength={LIMITS.TEXT} className={inputBase}
                     />
                     <div className="grid grid-cols-2 gap-3">
-                      <input
-                        type="text" value={form.shipping_city} placeholder="City"
-                        onChange={(e) => updateForm('shipping_city', sanitizeText(e.target.value, LIMITS.SHORT))}
-                        maxLength={LIMITS.SHORT} className={inputBase}
-                      />
-                      <input
-                        type="text" value={form.shipping_state} placeholder="State"
-                        onChange={(e) => updateForm('shipping_state', sanitizeText(e.target.value, LIMITS.SHORT))}
-                        maxLength={LIMITS.SHORT} className={inputBase}
+                      <StateDistrictSelect
+                        layout="contents"
+                        stateValue={form.shipping_state}
+                        districtValue={form.shipping_city}
+                        onStateChange={(v) => updateForm('shipping_state', v)}
+                        onDistrictChange={(v) => updateForm('shipping_city', v)}
+                        stateLabel="State"
+                        districtLabel="City / District"
                       />
                     </div>
                     <div className="grid grid-cols-2 gap-3">
@@ -2954,21 +2954,17 @@ export function CreateInvoicePage() {
                     placeholder="Street address" className={inputBase}
                   />
                   <div className="grid grid-cols-2 gap-4">
-                    <Field label="City" required error={customerFormErrors.billing_city ? 'Required' : undefined}>
-                      <input
-                        type="text" value={newCustomer.billing_city}
-                        onChange={(e) => setNewCustomer((p) => ({ ...p, billing_city: sanitizeText(e.target.value, LIMITS.SHORT) }))}
-                        maxLength={LIMITS.SHORT}
-                        className={`${inputBase} ${customerFormErrors.billing_city ? inputError : ''}`}
-                      />
-                    </Field>
-                    <Field label="State">
-                      <input
-                        type="text" value={newCustomer.billing_state}
-                        onChange={(e) => setNewCustomer((p) => ({ ...p, billing_state: sanitizeText(e.target.value, LIMITS.SHORT) }))}
-                        maxLength={LIMITS.SHORT} className={inputBase}
-                      />
-                    </Field>
+                    <StateDistrictSelect
+                      layout="contents"
+                      stateValue={newCustomer.billing_state}
+                      districtValue={newCustomer.billing_city}
+                      onStateChange={(v) => setNewCustomer((p) => ({ ...p, billing_state: v }))}
+                      onDistrictChange={(v) => setNewCustomer((p) => ({ ...p, billing_city: v }))}
+                      stateLabel="State"
+                      districtLabel="City / District"
+                      districtRequired
+                      districtError={customerFormErrors.billing_city ? 'Required' : undefined}
+                    />
                   </div>
                   <div className="grid grid-cols-2 gap-4">
                     <Field label="Country">

@@ -331,49 +331,7 @@ class AuthController extends Controller
 
     public function changePassword(Request $request): JsonResponse
     {
-        $user = $request->user();
-
-        $validator = Validator::make($request->all(), [
-            'current_password' => ['required', 'string'],
-            'password'         => ['required', 'string', 'min:8', 'confirmed'],
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Validation failed',
-                'errors'  => $validator->errors(),
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
-        if (!Hash::check($request->current_password, $user->password)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'The provided current password does not match our records.',
-            ], Response::HTTP_UNPROCESSABLE_ENTITY);
-        }
-
-        $user->password = Hash::make($request->password);
-        $user->save();
-
-        AuditLogger::log(
-            'Authentication',
-            'Password Change',
-            'success',
-            "Password changed successfully for user {$user->email}",
-            'User',
-            $user->id,
-            null,
-            null,
-            null,
-            $user,
-            $request
-        );
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Password has been updated successfully.',
-        ]);
+        return app(\App\Http\Controllers\Api\PasswordManagementController::class)->changePassword($request);
     }
 
     /* --------------------------------------------------------------------------
@@ -497,6 +455,8 @@ class AuthController extends Controller
             'last_login_at'      => $user->last_login_at?->toISOString(),
             'last_login_ip'      => $user->last_login_ip,
             'two_factor_enabled' => $user->hasTwoFactorEnabled(),
+            'password_changed_at' => $user->password_changed_at?->toISOString(),
+            'must_change_password' => (bool) ($user->must_change_password ?? false),
 
             'roles' => $user->roles->map(fn ($r) => [
                 'id'    => $r->id,

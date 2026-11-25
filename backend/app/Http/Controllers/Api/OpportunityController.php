@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Opportunity;
+use App\Services\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -21,8 +22,15 @@ class OpportunityController extends Controller
         if ($stage = $request->input('stage')) {
             $query->where('stage', $stage);
         }
-        if ($companyId = $request->input('company_id')) {
-            $query->where('company_id', $companyId);
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
+        }
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
         }
 
         $perPage = max(1, min((int) $request->input('per_page', 25), 100));
@@ -31,9 +39,16 @@ class OpportunityController extends Controller
 
     public function summary(Request $request): JsonResponse
     {
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
         $query = Opportunity::query();
-        if ($companyId = $request->input('company_id')) {
-            $query->where('company_id', $companyId);
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
+        }
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
         }
 
         $totalValue = (float) (clone $query)->sum('deal_value');

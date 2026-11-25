@@ -3,6 +3,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { useAuthStore } from '../store/auth';
+import { useFyStore } from '../store/fyStore';
 import { apiClient } from '../api';
 import { useNotification } from '../components/NotificationContext';
 
@@ -119,6 +120,14 @@ export function Navbar({ onMenuClick }: NavbarProps) {
   const dropdownRef = useRef<HTMLDivElement>(null);
   const notificationsRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const fyDropdownRef = useRef<HTMLDivElement>(null);
+
+  const { selectedFy, setSelectedFy, availableFys, fetchFinancialYears } = useFyStore();
+  const [isFyOpen, setIsFyOpen] = useState(false);
+
+  useEffect(() => {
+    fetchFinancialYears();
+  }, [fetchFinancialYears]);
 
   /* -------------------- Fetch notifications -------------------- */
 
@@ -200,6 +209,9 @@ export function Navbar({ onMenuClick }: NavbarProps) {
       if (notificationsRef.current && !notificationsRef.current.contains(target)) {
         setIsNotificationsOpen(false);
       }
+      if (fyDropdownRef.current && !fyDropdownRef.current.contains(target)) {
+        setIsFyOpen(false);
+      }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
@@ -216,6 +228,7 @@ export function Navbar({ onMenuClick }: NavbarProps) {
       if (e.key === 'Escape') {
         setIsDropdownOpen(false);
         setIsNotificationsOpen(false);
+        setIsFyOpen(false);
       }
     };
     document.addEventListener('keydown', handleKeyDown);
@@ -288,8 +301,81 @@ export function Navbar({ onMenuClick }: NavbarProps) {
           </div>
         </div>
 
-        {/* ─────────── Right: Notifications + User ─────────── */}
+        {/* ─────────── Right: FY Selector + Notifications + User ─────────── */}
         <div className="flex items-center gap-2">
+          {/* Financial Year (FY) Selector */}
+          <div className="relative" ref={fyDropdownRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setIsFyOpen((prev) => !prev);
+                setIsNotificationsOpen(false);
+                setIsDropdownOpen(false);
+              }}
+              className="inline-flex items-center gap-2 h-10 px-3 rounded-xl border border-slate-800 bg-slate-900 text-xs font-semibold text-slate-200 transition hover:bg-slate-800 hover:text-white"
+              title="Active Financial Year for ERP & CRM"
+              aria-label="Financial Year Filter"
+            >
+              <span className="flex h-2 w-2 rounded-full bg-emerald-500 shadow-sm shadow-emerald-500/50" />
+              <span className="font-mono text-emerald-400 font-bold">{selectedFy}</span>
+              <ChevronDownIcon size={12} />
+            </button>
+
+            {isFyOpen && (
+              <div className="absolute right-0 z-50 mt-2 w-60 overflow-hidden rounded-xl border border-slate-800 bg-slate-900 shadow-2xl shadow-black/60 py-1 text-xs animate-in fade-in zoom-in-95 duration-100">
+                <div className="border-b border-slate-800 px-3 py-2 text-[10px] uppercase font-bold tracking-wider text-slate-400 flex items-center justify-between">
+                  <span>Financial Year (FY)</span>
+                  <span className="text-emerald-400 font-mono text-[9px] bg-emerald-500/10 px-1.5 py-0.5 rounded">Active Period</span>
+                </div>
+                <div className="max-h-64 overflow-y-auto py-1">
+                  {availableFys.map((fy) => {
+                    const isSelected = selectedFy === fy.label;
+                    return (
+                      <button
+                        key={fy.label}
+                        type="button"
+                        onClick={() => {
+                          setSelectedFy(fy.label);
+                          setIsFyOpen(false);
+                          showSuccess('Financial Year Selected', `Active ERP & CRM period set to ${fy.label}`);
+                        }}
+                        className={`w-full flex items-center justify-between px-3 py-2 text-left transition ${
+                          isSelected ? 'bg-indigo-600/20 text-indigo-400 font-bold' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-semibold">{fy.label}</span>
+                          {fy.is_current && (
+                            <span className="text-[9px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.2 rounded font-medium">Current</span>
+                          )}
+                        </div>
+                        {isSelected && <span className="text-emerald-400 font-bold">✓</span>}
+                      </button>
+                    );
+                  })}
+                  <div className="border-t border-slate-800 mt-1 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedFy('All Time');
+                        setIsFyOpen(false);
+                        showSuccess('Financial Year Selected', 'Active period set to All Time');
+                      }}
+                      className={`w-full flex items-center justify-between px-3 py-2 text-left transition ${
+                        selectedFy === 'All Time' ? 'bg-indigo-600/20 text-indigo-400 font-bold' : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span>All Time / Full History</span>
+                      </div>
+                      {selectedFy === 'All Time' && <span className="text-emerald-400 font-bold">✓</span>}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Notifications */}
           <div className="relative" ref={notificationsRef}>
             <button

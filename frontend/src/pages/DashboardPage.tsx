@@ -10,6 +10,7 @@ import {
   FiChevronDown, FiTarget, FiDownload, FiArrowRight,
   FiCreditCard, FiFileText, FiShield, FiLayers, FiZap,
   FiAward, FiStar, FiSave, FiArrowUpRight, FiArrowDownRight,
+  FiPlus, FiMinus, FiRotateCcw,
 } from 'react-icons/fi';
 import {
   BarChart, Bar, PieChart, Pie, Cell,
@@ -22,7 +23,8 @@ import { apiClient } from '../api';
 import { useNotification } from '../components/NotificationContext';
 import { usePermission } from '../hooks/usePermission';
 import { useAuthStore } from '../store/auth';
-import { ComposableMap, Geographies, Geography } from 'react-simple-maps';
+import { useFyStore } from '../store/fyStore';
+import { ComposableMap, Geographies, Geography, ZoomableGroup } from 'react-simple-maps';
 import { Tooltip as ReactTooltip } from 'react-tooltip';
 import 'react-tooltip/dist/react-tooltip.css';
 
@@ -131,7 +133,9 @@ const unwrapData = (val: any): any => {
 const formatCurrency = (n: number | string | null | undefined): string => {
   const num = Number(n);
   if (!Number.isFinite(num)) return '₹0.00';
-  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(num);
+  return new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 })
+    .format(num)
+    .replace(/\s+/g, '');
 };
 
 const compactNumber = (n: number | string | null | undefined): string => {
@@ -143,6 +147,15 @@ const compactNumber = (n: number | string | null | undefined): string => {
   if (abs >= 1_00_000) return `${sign}₹${(abs / 1_00_000).toFixed(2)}L`;
   if (abs >= 1_000) return `${sign}₹${(abs / 1_000).toFixed(1)}K`;
   return `${sign}₹${abs.toFixed(0)}`;
+};
+
+const normalizeDistrict = (name: string): string => {
+  if (!name) return '';
+  const s = name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (s.includes('westchamparan') || s.includes('pashchimchamparan') || s.includes('bettiah')) return 'westchamparan';
+  if (s.includes('eastchamparan') || s.includes('purbachamparan') || s.includes('motihari')) return 'eastchamparan';
+  if (s.includes('kaimur') || s.includes('bhabua')) return 'kaimur';
+  return s;
 };
 
 const formatDate = (raw: string | Date | null | undefined): string => {
@@ -207,7 +220,7 @@ const MetricCard = memo(({ label, value, prevValue, icon: Icon, tone, to, isCurr
           <p className="truncate text-2xl font-bold tracking-tight text-slate-900">
             {isCurrency ? formatCurrency(value) : value.toLocaleString('en-IN')}
           </p>
-          {hint && <p className="truncate text-[11px] text-slate-400">{hint}</p>}
+          {hint && <p className="truncate text-[11px] font-medium text-slate-500">{hint}</p>}
         </div>
         <div className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl shadow-md ${t.icon} ${t.glow} transition-transform duration-300 group-hover:scale-105`}>
           <Icon size={18} />
@@ -223,7 +236,7 @@ const MetricCard = memo(({ label, value, prevValue, icon: Icon, tone, to, isCurr
             {isPositive ? <FiArrowUpRight size={11} /> : <FiArrowDownRight size={11} />}
             {Math.abs(delta).toFixed(1)}%
           </span>
-          <span className="text-[10px] text-slate-400">vs previous period</span>
+          <span className="text-[10px] font-medium text-slate-500">vs previous period</span>
         </div>
       )}
     </div>
@@ -322,7 +335,7 @@ const GeminiAIAssistant = memo(() => {
     <>
       <button
         onClick={() => setIsOpen(!isOpen)}
-        className="fixed bottom-6 right-6 z-40 flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white shadow-xl shadow-indigo-500/30 transition hover:scale-105 hover:shadow-2xl active:scale-95"
+        className="fixed bottom-24 right-6 z-40 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white shadow-xl shadow-indigo-500/30 transition hover:scale-105 hover:shadow-2xl active:scale-95"
         title="Open Gemini AI Assistant"
         aria-label="Open Gemini AI Assistant"
       >
@@ -426,6 +439,7 @@ export function DashboardPage() {
   const customTo = searchParams.get('to') || '';
   const companyFilter = searchParams.get('company_id') || 'all';
   const branchFilter = searchParams.get('branch_id') || 'all';
+  const selectedFy = useFyStore((s) => s.selectedFy);
 
   const [refreshing, setRefreshing] = useState(false);
   const [lastRefreshed, setLastRefreshed] = useState<Date>(new Date());
@@ -452,6 +466,28 @@ export function DashboardPage() {
   const [expenseRows, setExpenseRows] = useState<any[]>([]);
   const [districtSales, setDistrictSales] = useState<any[]>([]);
   const [geoData, setGeoData] = useState<any>(null);
+  const [mapPosition, setMapPosition] = useState<{ coordinates: [number, number]; zoom: number }>({
+    coordinates: [85.8, 25.85],
+    zoom: 1,
+  });
+
+  const handleZoomIn = useCallback(() => {
+    setMapPosition((prev) => ({
+      ...prev,
+      zoom: Math.min(Number((prev.zoom * 1.35).toFixed(2)), 6),
+    }));
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    setMapPosition((prev) => ({
+      ...prev,
+      zoom: Math.max(Number((prev.zoom / 1.35).toFixed(2)), 0.8),
+    }));
+  }, []);
+
+  const handleResetZoom = useCallback(() => {
+    setMapPosition({ coordinates: [85.8, 25.85], zoom: 1 });
+  }, []);
   const [recentLogins, setRecentLogins] = useState<any[]>([]);
   const [inventorySummary, setInventorySummary] = useState<any>(null);
   const [lowStockProducts, setLowStockProducts] = useState<any[]>([]);
@@ -476,12 +512,13 @@ export function DashboardPage() {
   const queryPayload = useMemo(() => {
     const bounds = getDateRangeBounds(dateRange, customFrom, customTo);
     const p: Record<string, any> = { period: dateRange };
+    if (selectedFy) { p.financial_year = selectedFy; p.fy = selectedFy; }
     if (bounds.from) { p.date_from = bounds.from; p.from = bounds.from; }
     if (bounds.to) { p.date_to = bounds.to; p.to = bounds.to; }
     if (companyFilter !== 'all') p.company_id = companyFilter;
     if (branchFilter !== 'all') p.branch_id = branchFilter;
     return p;
-  }, [dateRange, customFrom, customTo, companyFilter, branchFilter]);
+  }, [dateRange, customFrom, customTo, companyFilter, branchFilter, selectedFy]);
 
   const activeFilterCount = useMemo(() => {
     let count = 0;
@@ -491,140 +528,156 @@ export function DashboardPage() {
     return count;
   }, [dateRange, companyFilter, branchFilter]);
 
+  const inFlightRef = useRef(false);
+
   useEffect(() => {
-    apiClient.getCompanies().then((res: any) => {
-      const list = Array.isArray(res) ? res : res?.data || [];
-      setCompanies(Array.isArray(list) ? list : []);
-    }).catch(() => {});
-    apiClient.getBranches().then((res: any) => {
-      const list = Array.isArray(res) ? res : res?.data || [];
-      setBranches(Array.isArray(list) ? list : []);
-    }).catch(() => {});
-    fetch('/data/bihar-districts.json')
-      .then((res) => {
-        const ct = res.headers.get('content-type') || '';
-        if (res.ok && (ct.includes('json') || ct.includes('text/plain') || ct === '')) return res.json();
-        return null;
-      })
-      .then((d) => { if (d && (d.type === 'FeatureCollection' || d.objects)) setGeoData(d); })
-      .catch(() => {});
-  }, []);
+    if (filtersOpen) {
+      if (companies.length === 0) {
+        apiClient.getCompanies().then((res: any) => {
+          const list = Array.isArray(res) ? res : res?.data || [];
+          setCompanies(Array.isArray(list) ? list : []);
+        }).catch(() => {});
+      }
+      if (branches.length === 0) {
+        apiClient.getBranches().then((res: any) => {
+          const list = Array.isArray(res) ? res : res?.data || [];
+          setBranches(Array.isArray(list) ? list : []);
+        }).catch(() => {});
+      }
+    }
+  }, [filtersOpen, companies.length, branches.length]);
+
+  useEffect(() => {
+    if (activeTab === 'sales' && !geoData) {
+      fetch('/data/bihar-districts.json')
+        .then((res) => {
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && (ct.includes('json') || ct.includes('text/plain') || ct === '')) return res.json();
+          return null;
+        })
+        .then((d) => { if (d && (d.type === 'FeatureCollection' || d.objects)) setGeoData(d); })
+        .catch(() => {});
+    }
+  }, [activeTab, geoData]);
 
   const loadData = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setRefreshing(true);
     try {
-      const [
-        analyticsRes, trendRes, recvRes, payRes, modeRes, expRes, distRes,
-        auditRes, invSumRes, lowStockRes, empRes, ordersRes, invoicesRes, billsRes,
-      ] = await Promise.allSettled([
-        apiClient.getDashboardAnalytics(queryPayload),
-        apiClient.getSalesPurchaseTrend(queryPayload),
-        apiClient.getReceivablesAging(queryPayload),
-        apiClient.getPayablesAging(queryPayload),
-        apiClient.getPaymentModeSummary(queryPayload),
-        apiClient.getExpenseReport(queryPayload),
-        apiClient.getDistrictSales('Bihar'),
-        apiClient.getLoginActivity(),
-        apiClient.getInventorySummary(),
-        apiClient.getLowStockProducts(),
-        apiClient.getEmployees(),
-        apiClient.getOrders(),
-        apiClient.getInvoices(),
-        apiClient.getPurchaseBills(),
-      ]);
+      // 1. Critical Base: Overview analytics powers the KPI cards, Target, and Business Health
+      const analyticsRaw = await apiClient.getDashboardAnalytics(queryPayload).catch(() => null);
+      if (analyticsRaw) {
+        setAnalytics(unwrapData(analyticsRaw));
+      }
 
-      if (analyticsRes.status === 'fulfilled') setAnalytics(unwrapData(analyticsRes.value));
-      if (trendRes.status === 'fulfilled') {
-        const u = unwrapData(trendRes.value); const list = Array.isArray(u) ? u : (u?.data || []);
-        setSalesPurchaseTrend(Array.isArray(list) ? list : []);
+      // 2. On-demand Tab Fetching: Fetch only the specific datasets needed for the active tab
+      const tasks: Promise<any>[] = [];
+      const taskNames: string[] = [];
+
+      // Overview Tab needs Sales & Purchase Trend for the Monthly Sales vs Purchases chart
+      if (activeTab === 'overview' || activeTab === 'sales') {
+        tasks.push(apiClient.getSalesPurchaseTrend(queryPayload));
+        taskNames.push('trend');
       }
-      if (recvRes.status === 'fulfilled') {
-        const u = unwrapData(recvRes.value); const list = Array.isArray(u) ? u : (u?.data || []);
-        setReceivablesAging(Array.isArray(list) ? list : []);
+
+      if (activeTab === 'sales') {
+        tasks.push(apiClient.getDistrictSales('Bihar'));
+        taskNames.push('dist');
+        tasks.push(apiClient.getTopCustomers({ ...queryPayload, limit: 5 }));
+        taskNames.push('topCustomers');
+        tasks.push(apiClient.getTopVendors({ ...queryPayload, limit: 5 }));
+        taskNames.push('topVendors');
+      } else if (activeTab === 'finance') {
+        tasks.push(apiClient.getReceivablesAging(queryPayload));
+        taskNames.push('recv');
+        tasks.push(apiClient.getPayablesAging(queryPayload));
+        taskNames.push('pay');
+        tasks.push(apiClient.getExpenseReport(queryPayload));
+        taskNames.push('exp');
+      } else if (activeTab === 'banking') {
+        tasks.push(apiClient.getPaymentModeSummary(queryPayload));
+        taskNames.push('mode');
+      } else if (activeTab === 'operations') {
+        tasks.push(apiClient.getInventorySummary());
+        taskNames.push('invSum');
+        tasks.push(apiClient.getLowStockProducts());
+        taskNames.push('lowStock');
+      } else if (activeTab === 'hr') {
+        tasks.push(apiClient.getEmployees());
+        taskNames.push('emp');
+      } else if (activeTab === 'activity') {
+        tasks.push(apiClient.getLoginActivity());
+        taskNames.push('audit');
       }
-      if (payRes.status === 'fulfilled') {
-        const u = unwrapData(payRes.value); const list = Array.isArray(u) ? u : (u?.data || []);
-        setPayablesAging(Array.isArray(list) ? list : []);
-      }
-      if (modeRes.status === 'fulfilled') {
-        const u = unwrapData(modeRes.value); const list = Array.isArray(u) ? u : (u?.data || []);
-        setPaymentModes(Array.isArray(list) ? list : []);
-      }
-      if (expRes.status === 'fulfilled') {
-        const u = unwrapData(expRes.value);
-        setExpenseBreakdown(Array.isArray(u?.category_breakdown) ? u.category_breakdown : []);
-        setExpenseRows(Array.isArray(u?.entries) ? u.entries : Array.isArray(u?.rows) ? u.rows : []);
-      }
-      if (distRes.status === 'fulfilled') {
-        const u = unwrapData(distRes.value); const list = Array.isArray(u) ? u : (u?.data || []);
-        setDistrictSales(Array.isArray(list) ? list : []);
-      }
-      if (auditRes.status === 'fulfilled') {
-        const u = unwrapData(auditRes.value); const list = Array.isArray(u) ? u : (u?.data || []);
-        setRecentLogins(Array.isArray(list) ? list : []);
-      }
-      if (invSumRes.status === 'fulfilled') setInventorySummary(unwrapData(invSumRes.value));
-      if (lowStockRes.status === 'fulfilled') {
-        const u = unwrapData(lowStockRes.value); const list = Array.isArray(u) ? u : (u?.data || []);
-        setLowStockProducts(Array.isArray(list) ? list : []);
-      }
-      if (empRes.status === 'fulfilled') {
-        const u = unwrapData(empRes.value);
-        const emps = Array.isArray(u) ? u : (u?.data || []);
-        let active = 0, onLeave = 0, inactive = 0;
-        if (Array.isArray(emps)) {
-          emps.forEach((e: any) => {
-            const s = String(e?.status || '').toLowerCase();
-            if (/leave|vacation|absent/i.test(s)) onLeave++;
-            else if (/inactive|resigned|terminated/i.test(s)) inactive++;
-            else active++;
-          });
-          setEmployeeStatusBuckets({ total: emps.length, active, onLeave, inactive });
-        }
-      }
-      if (ordersRes.status === 'fulfilled') {
-        const u = unwrapData(ordersRes.value);
-        const ords = Array.isArray(u) ? u : (u?.data || []);
-        const statusMap: Record<string, number> = {};
-        if (Array.isArray(ords)) ords.forEach((o: any) => {
-          const s = (o?.status || 'pending').toLowerCase();
-          statusMap[s] = (statusMap[s] || 0) + 1;
+
+      if (tasks.length > 0) {
+        const results = await Promise.allSettled(tasks);
+        results.forEach((res, i) => {
+          if (res.status !== 'fulfilled') return;
+          const name = taskNames[i];
+          const val = res.value;
+
+          if (name === 'trend') {
+            const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
+            setSalesPurchaseTrend(Array.isArray(list) ? list : []);
+          } else if (name === 'recv') {
+            const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
+            setReceivablesAging(Array.isArray(list) ? list : []);
+          } else if (name === 'pay') {
+            const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
+            setPayablesAging(Array.isArray(list) ? list : []);
+          } else if (name === 'mode') {
+            const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
+            setPaymentModes(Array.isArray(list) ? list : []);
+          } else if (name === 'exp') {
+            const u = unwrapData(val);
+            setExpenseBreakdown(Array.isArray(u?.category_breakdown) ? u.category_breakdown : []);
+            setExpenseRows(Array.isArray(u?.entries) ? u.entries : Array.isArray(u?.rows) ? u.rows : []);
+          } else if (name === 'dist') {
+            const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
+            setDistrictSales(Array.isArray(list) ? list : []);
+          } else if (name === 'audit') {
+            const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
+            setRecentLogins(Array.isArray(list) ? list : []);
+          } else if (name === 'invSum') {
+            setInventorySummary(unwrapData(val));
+          } else if (name === 'lowStock') {
+            const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
+            setLowStockProducts(Array.isArray(list) ? list : []);
+          } else if (name === 'emp') {
+            const u = unwrapData(val);
+            const emps = Array.isArray(u) ? u : (u?.data || []);
+            let active = 0, onLeave = 0, inactive = 0;
+            if (Array.isArray(emps)) {
+              emps.forEach((e: any) => {
+                const s = String(e?.status || '').toLowerCase();
+                if (/leave|vacation|absent/i.test(s)) onLeave++;
+                else if (/inactive|resigned|terminated/i.test(s)) inactive++;
+                else active++;
+              });
+              setEmployeeStatusBuckets({ total: emps.length, active, onLeave, inactive });
+            }
+          } else if (name === 'topCustomers') {
+            const u = unwrapData(val);
+            const list = Array.isArray(u) ? u : (u?.data || []);
+            setTopCustomers(Array.isArray(list) ? list : []);
+          } else if (name === 'topVendors') {
+            const u = unwrapData(val);
+            const list = Array.isArray(u) ? u : (u?.data || []);
+            setTopVendors(Array.isArray(list) ? list : []);
+          }
         });
-        setOrderStatusDist(Object.entries(statusMap || {}).map(([name, count]) => ({ name, count })));
       }
-      if (invoicesRes.status === 'fulfilled') {
-        const u = unwrapData(invoicesRes.value);
-        const invs = Array.isArray(u) ? u : (u?.data || []);
-        const custMap: Record<string, number> = {};
-        if (Array.isArray(invs)) invs.forEach((inv: any) => {
-          const name = inv?.customer?.name || inv?.customer_name || 'Walk-in Customer';
-          const amt = Number(inv?.total_amount || inv?.grand_total || 0);
-          custMap[name] = (custMap[name] || 0) + amt;
-        });
-        setTopCustomers(
-          Object.entries(custMap || {}).map(([name, amount]) => ({ name, amount }))
-            .sort((a, b) => b.amount - a.amount).slice(0, 5)
-        );
-      }
-      if (billsRes.status === 'fulfilled') {
-        const u = unwrapData(billsRes.value);
-        const bills = Array.isArray(u) ? u : (u?.data || []);
-        const vendMap: Record<string, number> = {};
-        if (Array.isArray(bills)) bills.forEach((b: any) => {
-          const name = b?.supplier?.name || b?.vendor?.name || b?.supplier_name || 'General Supplier';
-          const amt = Number(b?.total_amount || b?.grand_total || 0);
-          vendMap[name] = (vendMap[name] || 0) + amt;
-        });
-        setTopVendors(
-          Object.entries(vendMap || {}).map(([name, amount]) => ({ name, amount }))
-            .sort((a, b) => b.amount - a.amount).slice(0, 5)
-        );
-      }
+
       setLastRefreshed(new Date());
     } catch (err: any) {
       showError('Data sync failed', err?.message || 'Unable to sync dashboard analytics');
-    } finally { setRefreshing(false); }
-  }, [queryPayload, showError]);
+    } finally {
+      inFlightRef.current = false;
+      setRefreshing(false);
+    }
+  }, [queryPayload, activeTab, showError]);
 
   useEffect(() => { void loadData(); }, [loadData]);
 
@@ -979,60 +1032,6 @@ export function DashboardPage() {
           </div>
         </header>
 
-        {/* ─────── Alerts ─────── */}
-        {(overdueReceivables > 0 || overduePayables > 0 || lowStockProducts.length > 0) && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {overdueReceivables > 0 && (
-              <div className={`${CARD_CHROME} flex items-center justify-between gap-3 p-4`}>
-                <div className="flex items-center gap-3">
-                  <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-rose-500 to-rose-600 text-white shadow-md shadow-rose-500/25">
-                    <FiAlertTriangle size={16} />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-rose-600">Overdue Receivables</p>
-                    <p className="truncate text-sm font-bold text-slate-900">{formatCurrency(overdueReceivables)}</p>
-                  </div>
-                </div>
-                <Link to="/invoices?status=unpaid" className="shrink-0 rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-rose-700">
-                  Collect
-                </Link>
-              </div>
-            )}
-            {overduePayables > 0 && (
-              <div className={`${CARD_CHROME} flex items-center justify-between gap-3 p-4`}>
-                <div className="flex items-center gap-3">
-                  <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-amber-500 to-amber-600 text-white shadow-md shadow-amber-500/25">
-                    <FiClock size={16} />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-amber-600">Overdue Payables</p>
-                    <p className="truncate text-sm font-bold text-slate-900">{formatCurrency(overduePayables)}</p>
-                  </div>
-                </div>
-                <Link to="/purchase-bills" className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-700">
-                  Pay
-                </Link>
-              </div>
-            )}
-            {lowStockProducts.length > 0 && (
-              <div className={`${CARD_CHROME} flex items-center justify-between gap-3 p-4`}>
-                <div className="flex items-center gap-3">
-                  <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 text-white shadow-md shadow-blue-500/25">
-                    <FiBox size={16} />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-blue-600">Low Stock</p>
-                    <p className="truncate text-sm font-bold text-slate-900">{lowStockProducts.length} items need reorder</p>
-                  </div>
-                </div>
-                <Link to="/products" className="shrink-0 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-blue-700">
-                  View
-                </Link>
-              </div>
-            )}
-          </div>
-        )}
-
         {/* ─────── Tabs ─────── */}
         <nav className="flex items-center gap-1 overflow-x-auto rounded-2xl border border-slate-200/70 bg-white p-1.5 shadow-sm">
           {TABS.map((tab) => {
@@ -1071,6 +1070,60 @@ export function DashboardPage() {
                 to="/bank-cash" hint={`Cash ${compactNumber(closingCash)} · Bank ${compactNumber(closingBank)}`} />
             </div>
 
+            {/* ─────── Contextual Action Alerts ─────── */}
+            {(overdueReceivables > 0 || overduePayables > 0 || lowStockProducts.length > 0) && (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {overdueReceivables > 0 && (
+                  <div className={`${CARD_CHROME} flex items-center justify-between gap-3 p-4`}>
+                    <div className="flex items-center gap-3">
+                      <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-rose-500 to-rose-600 text-white shadow-md shadow-rose-500/25">
+                        <FiAlertTriangle size={16} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-rose-600">Overdue Receivables</p>
+                        <p className="truncate text-sm font-bold text-slate-900">{formatCurrency(overdueReceivables)}</p>
+                      </div>
+                    </div>
+                    <Link to="/invoices?status=unpaid" className="shrink-0 rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-rose-700">
+                      Collect
+                    </Link>
+                  </div>
+                )}
+                {overduePayables > 0 && (
+                  <div className={`${CARD_CHROME} flex items-center justify-between gap-3 p-4`}>
+                    <div className="flex items-center gap-3">
+                      <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-amber-500 to-amber-600 text-white shadow-md shadow-amber-500/25">
+                        <FiClock size={16} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-amber-600">Overdue Payables</p>
+                        <p className="truncate text-sm font-bold text-slate-900">{formatCurrency(overduePayables)}</p>
+                      </div>
+                    </div>
+                    <Link to="/purchase-bills" className="shrink-0 rounded-lg bg-amber-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-amber-700">
+                      Pay
+                    </Link>
+                  </div>
+                )}
+                {lowStockProducts.length > 0 && (
+                  <div className={`${CARD_CHROME} flex items-center justify-between gap-3 p-4`}>
+                    <div className="flex items-center gap-3">
+                      <div className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-blue-500 to-blue-600 text-white shadow-md shadow-blue-500/25">
+                        <FiBox size={16} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-blue-600">Low Stock</p>
+                        <p className="truncate text-sm font-bold text-slate-900">{lowStockProducts.length} items need reorder</p>
+                      </div>
+                    </div>
+                    <Link to="/products" className="shrink-0 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-blue-700">
+                      View
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Sales Target */}
             <section className={CARD_CHROME}>
               <div className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -1079,7 +1132,7 @@ export function DashboardPage() {
                     <FiTarget size={16} />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900">Monthly Sales Target</h3>
+                    <h2 className="text-sm font-bold text-slate-900">Monthly Sales Target</h2>
                     <p className="text-xs text-slate-500">Track actual sales against monthly benchmark</p>
                   </div>
                 </div>
@@ -1117,7 +1170,7 @@ export function DashboardPage() {
                     </div>
                     <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100">
                       <div
-                        className={`h-full rounded-full transition-all duration-500 ${
+                        className={`h-full rounded-full ${
                           targetProgress.achieved
                             ? 'bg-gradient-to-r from-emerald-500 to-emerald-600'
                             : 'bg-gradient-to-r from-indigo-500 to-blue-600'
@@ -1138,7 +1191,7 @@ export function DashboardPage() {
                     <FiZap size={16} />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900">Business Health</h3>
+                    <h2 className="text-sm font-bold text-slate-900">Business Health</h2>
                     <p className="text-[11px] text-slate-500">Composite rating</p>
                   </div>
                 </div>
@@ -1171,7 +1224,7 @@ export function DashboardPage() {
                     <FiActivity size={16} />
                   </div>
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900">Performance Radar</h3>
+                    <h2 className="text-sm font-bold text-slate-900">Performance Radar</h2>
                     <p className="text-[11px] text-slate-500">Multivariate factor distribution</p>
                   </div>
                 </div>
@@ -1195,7 +1248,7 @@ export function DashboardPage() {
                           <span className="text-slate-500">{f.detail} <span className="text-[10px]">· {f.score}/100</span></span>
                         </div>
                         <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                          <div className="h-full rounded-full transition-all" style={{ width: `${f.score}%`, backgroundColor: f.fill }} />
+                          <div className="h-full rounded-full" style={{ width: `${f.score}%`, backgroundColor: f.fill }} />
                         </div>
                       </div>
                     ))}
@@ -1208,7 +1261,7 @@ export function DashboardPage() {
             <section className={CARD_CHROME}>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Monthly Sales vs Purchases</h3>
+                  <h2 className="text-sm font-bold text-slate-900">Monthly Sales vs Purchases</h2>
                   <p className="text-xs text-slate-500">Revenue generation against procurement costs</p>
                 </div>
                 <div className="flex items-center gap-4 text-xs">
@@ -1250,7 +1303,7 @@ export function DashboardPage() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <section className={CARD_CHROME}>
                 <div className="border-b border-slate-100 px-5 py-4">
-                  <h3 className="text-sm font-bold text-slate-900">Monthly Sales Breakdown</h3>
+                  <h2 className="text-sm font-bold text-slate-900">Monthly Sales Breakdown</h2>
                   <p className="text-xs text-slate-500">Periodic invoice billings with compact labels</p>
                 </div>
                 <div className="p-5">
@@ -1277,7 +1330,7 @@ export function DashboardPage() {
 
               <section className={CARD_CHROME}>
                 <div className="border-b border-slate-100 px-5 py-4">
-                  <h3 className="text-sm font-bold text-slate-900">Monthly Purchases</h3>
+                  <h2 className="text-sm font-bold text-slate-900">Monthly Purchases</h2>
                   <p className="text-xs text-slate-500">Procurement expenses by period</p>
                 </div>
                 <div className="p-5">
@@ -1306,79 +1359,385 @@ export function DashboardPage() {
             <section className={CARD_CHROME}>
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Regional Sales Heatmap · Bihar</h3>
-                  <p className="text-xs text-slate-500">Geographic revenue density & district breakdown</p>
+                  <h2 className="text-sm font-bold text-slate-900">Regional Sales Heatmap · Bihar</h2>
+                  <p className="text-xs text-slate-500">Geographic revenue density & 38-district breakdown</p>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {districtSales.length} active districts
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    {districtSales.length} active districts
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700">
+                    38 Districts
+                  </span>
+                </div>
               </div>
               <div className="grid grid-cols-1 items-center gap-6 p-5 lg:grid-cols-12">
-                <div className="flex h-[380px] w-full items-center justify-center overflow-hidden rounded-xl border border-slate-100 bg-slate-50/50 lg:col-span-8">
+                <div className="relative flex h-[400px] w-full items-center justify-center overflow-hidden rounded-xl border border-slate-100 bg-slate-50/50 lg:col-span-8">
+                  {/* Map Zoom / Navigation Controls */}
+                  <div className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white/95 p-1 shadow-xs backdrop-blur-xs">
+                    <button
+                      type="button"
+                      onClick={handleZoomIn}
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                      title="Zoom In"
+                      aria-label="Zoom In"
+                    >
+                      <FiPlus size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleZoomOut}
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                      title="Zoom Out"
+                      aria-label="Zoom Out"
+                    >
+                      <FiMinus size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetZoom}
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                      title="Reset View"
+                      aria-label="Reset View"
+                    >
+                      <FiRotateCcw size={13} />
+                    </button>
+                    <div className="mx-0.5 h-3.5 w-px bg-slate-200" />
+                    <span className="px-1.5 text-[11px] font-semibold tabular-nums text-slate-500">
+                      {Math.round(mapPosition.zoom * 100)}%
+                    </span>
+                  </div>
+
                   {isGeoValid ? (
-                    <ComposableMap projection="geoMercator" projectionConfig={{ scale: 3200, center: [85.5, 25.8] }} className="h-full w-full">
-                      <Geographies geography={geoData}>
-                        {({ geographies }) =>
-                          Array.isArray(geographies) && geographies.map((geo) => {
-                            const dName = geo?.properties?.name || geo?.properties?.dtname || geo?.properties?.district || geo?.properties?.NAME_2 || '';
-                            const dSales = districtSales.find((s: any) => s.district?.toLowerCase() === dName.toLowerCase())?.sales || 0;
-                            const maxSales = Math.max(...(districtSales.map((s: any) => s.sales) || [1]), 1);
-                            const intensity = maxSales > 0 ? dSales / maxSales : 0;
-                            const fill = dSales > 0 ? `hsl(243, 75%, ${Math.max(25, 88 - 50 * intensity)}%)` : '#E2E8F0';
-                            return (
-                              <Geography key={geo.rsmKey} geography={geo} fill={fill} stroke="#FFFFFF" strokeWidth={0.5}
-                                style={{
-                                  default: { outline: 'none' },
-                                  hover: { fill: '#6366F1', outline: 'none', cursor: 'pointer' },
-                                  pressed: { outline: 'none' },
-                                } as any}
-                                data-tooltip-id="map-tooltip"
-                                data-tooltip-content={`${dName}: ${formatCurrency(dSales)}`} />
-                            );
-                          })
-                        }
-                      </Geographies>
+                    <ComposableMap
+                      projection="geoMercator"
+                      projectionConfig={{ scale: 5400, center: [85.8, 25.85] }}
+                      className="h-full w-full"
+                    >
+                      <ZoomableGroup
+                        zoom={mapPosition.zoom}
+                        center={mapPosition.coordinates}
+                        minZoom={0.8}
+                        maxZoom={8}
+                        onMoveEnd={(pos) => {
+                          if (pos.coordinates && pos.zoom) {
+                            setMapPosition({ coordinates: pos.coordinates, zoom: pos.zoom });
+                          }
+                        }}
+                      >
+                        <Geographies geography={geoData}>
+                          {({ geographies }) =>
+                            Array.isArray(geographies) &&
+                            geographies.map((geo) => {
+                              const dName =
+                                geo?.properties?.district ||
+                                geo?.properties?.name ||
+                                geo?.properties?.dtname ||
+                                geo?.properties?.NAME_2 ||
+                                '';
+                              const normDName = normalizeDistrict(dName);
+                              const found = districtSales.find(
+                                (s: any) => normalizeDistrict(s.district) === normDName
+                              );
+                              const dSales = Number(found?.sales || 0);
+                              const dOrders = Number(found?.orders || 0);
+                              const maxSales = Math.max(...(districtSales.map((s: any) => s.sales) || [1]), 1);
+                              const intensity = maxSales > 0 ? dSales / maxSales : 0;
+                              const fill =
+                                dSales > 0
+                                  ? `hsl(243, 78%, ${Math.max(26, 88 - 56 * intensity)}%)`
+                                  : '#E2E8F0';
+                              return (
+                                <Geography
+                                  key={geo.rsmKey}
+                                  geography={geo}
+                                  fill={fill}
+                                  stroke="#FFFFFF"
+                                  strokeWidth={0.75}
+                                  style={{
+                                    default: { outline: 'none', transition: 'all 200ms ease' },
+                                    hover: {
+                                      fill: '#4F46E5',
+                                      stroke: '#1E1B4B',
+                                      strokeWidth: 1.5,
+                                      outline: 'none',
+                                      cursor: 'pointer',
+                                    },
+                                    pressed: { outline: 'none' },
+                                  } as any}
+                                  data-tooltip-id="map-tooltip"
+                                  data-tooltip-content={`${dName}: ${formatCurrency(dSales)}${
+                                    dOrders > 0 ? ` (${dOrders} order${dOrders > 1 ? 's' : ''})` : ' (No sales)'
+                                  }`}
+                                />
+                              );
+                            })
+                          }
+                        </Geographies>
+                      </ZoomableGroup>
                     </ComposableMap>
                   ) : (
                     <div className="text-xs text-slate-400">Loading Bihar map geometry…</div>
                   )}
+                  {/* Heatmap Legend */}
+                  <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-2 rounded-lg bg-white/95 px-3 py-1.5 text-[10px] font-medium text-slate-600 shadow-xs backdrop-blur-xs border border-slate-200/80">
+                    <span className="text-[10px] font-semibold text-slate-500">Density:</span>
+                    <div className="flex items-center gap-1">
+                      <span className="h-2.5 w-3.5 rounded-xs bg-[#E2E8F0] border border-slate-300" />
+                      <span className="text-[9px] text-slate-400">0</span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <div className="h-2 w-14 rounded-full bg-gradient-to-r from-indigo-200 via-indigo-500 to-indigo-900" />
+                      <span className="text-[9px] font-bold text-indigo-700">Max</span>
+                    </div>
+                  </div>
                   <ReactTooltip id="map-tooltip" />
                 </div>
                 <div className="space-y-3 lg:col-span-4">
-                  <h4 className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Top Districts</h4>
+                  <h3 className="text-[10px] font-bold uppercase tracking-[0.08em] text-slate-500">Top Districts</h3>
                   <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200/80 bg-white">
                     {districtSales.slice(0, 6).map((d: any, i: number) => (
-                      <div key={i} className="flex items-center justify-between px-4 py-2.5 text-xs">
+                      <div key={i} className="flex items-center justify-between px-4 py-2.5 text-xs hover:bg-slate-50/60 transition-colors">
                         <span className="flex items-center gap-2">
-                          <span className="grid h-5 w-5 place-items-center rounded-md bg-indigo-50 text-[10px] font-bold text-indigo-700">{i + 1}</span>
+                          <span className="grid h-5 w-5 place-items-center rounded-md bg-indigo-50 text-[10px] font-bold text-indigo-700">
+                            {i + 1}
+                          </span>
                           <span className="font-semibold text-slate-700">{d.district}</span>
+                          {d.orders > 0 && (
+                            <span className="text-[10px] text-slate-400 font-normal">
+                              ({d.orders} ord)
+                            </span>
+                          )}
                         </span>
                         <span className="font-bold text-slate-900">{formatCurrency(d.sales)}</span>
                       </div>
                     ))}
-                    {districtSales.length === 0 && <div className="p-4 text-center text-xs text-slate-400">No district sales captured</div>}
+                    {districtSales.length === 0 && (
+                      <div className="p-5 text-center text-xs text-slate-400">
+                        <p className="font-semibold text-slate-600">No district sales captured</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          Invoices with customer billing cities in Bihar will populate this map.
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
             </section>
 
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              {/* Top Customers Card */}
               <section className={CARD_CHROME}>
-                <div className="border-b border-slate-100 px-5 py-4">
-                  <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                    <FiUsers size={15} className="text-emerald-600" /> Top Customers
-                  </h3>
+                <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100">
+                      <FiUsers size={16} />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">Top Customers</h2>
+                      <p className="text-xs text-slate-500">Ranked by invoiced sales</p>
+                    </div>
+                  </div>
+                  <Link
+                    to="/customers"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 hover:text-emerald-700 hover:underline transition-colors"
+                  >
+                    View All <FiArrowUpRight size={13} />
+                  </Link>
                 </div>
-                <MiniTable columns={['Customer', 'Invoiced']} data={topCustomers.map((c) => [c.name, formatCurrency(c.amount)])} />
+                <div className="p-4 space-y-3">
+                  {topCustomers.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-center text-slate-400">
+                      <FiUsers size={28} className="mb-2 text-slate-300" />
+                      <p className="text-xs font-medium text-slate-600">No customer sales recorded</p>
+                      <p className="text-[11px] text-slate-400">Try adjusting the date range or create invoices</p>
+                    </div>
+                  ) : (
+                    topCustomers.map((c: any, idx: number) => {
+                      const rank = c.rank || idx + 1;
+                      const initials = (c.name || 'CU')
+                        .split(' ')
+                        .map((p: string) => p[0])
+                        .filter(Boolean)
+                        .slice(0, 2)
+                        .join('')
+                        .toUpperCase();
+                      const customerUrl = c.id > 0 ? `/customers?search=${encodeURIComponent(c.name)}` : '/customers';
+                      return (
+                        <div
+                          key={c.id || idx}
+                          className="group flex items-center justify-between rounded-xl border border-slate-100 bg-white p-3 hover:border-emerald-200 hover:bg-emerald-50/20 transition-all duration-150"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            {/* Rank badge */}
+                            <span
+                              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                                rank === 1
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                  : rank === 2
+                                  ? 'bg-slate-200 text-slate-700 border border-slate-300'
+                                  : rank === 3
+                                  ? 'bg-orange-100 text-orange-800 border border-orange-300'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {rank}
+                            </span>
+                            {/* Initials Avatar */}
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-100/70 text-emerald-800 font-bold text-xs">
+                              {initials}
+                            </div>
+                            {/* Customer details */}
+                            <div className="min-w-0 flex-1">
+                              <Link
+                                to={customerUrl}
+                                className="font-semibold text-xs text-slate-900 group-hover:text-emerald-700 truncate block hover:underline transition-colors"
+                                title={c.name}
+                              >
+                                {c.name}
+                              </Link>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
+                                {c.type && (
+                                  <span className="capitalize px-1.5 py-0.5 rounded bg-slate-100 text-[10px] text-slate-600 font-medium shrink-0">
+                                    {c.type}
+                                  </span>
+                                )}
+                                <span className="text-[10px] text-slate-500 shrink-0">{c.invoice_count || 1} inv</span>
+                                {Math.round(Number(c.outstanding || 0)) > 0 && (
+                                  <span
+                                    className="inline-flex items-center whitespace-nowrap shrink-0 text-amber-700 font-semibold text-[10px] bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 rounded"
+                                    title={`Total Outstanding Balance: ${formatCurrency(c.outstanding)}`}
+                                  >
+                                    Due: {Number(c.outstanding) >= 1_00_000 ? compactNumber(c.outstanding) : formatCurrency(c.outstanding).replace(/\.00$/, '')}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Financial metric & share */}
+                          <div className="text-right shrink-0 pl-3">
+                            <span className="block font-bold text-xs text-slate-900">
+                              {formatCurrency(c.amount)}
+                            </span>
+                            <div className="flex items-center justify-end gap-1.5 mt-1">
+                              <div className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-emerald-500"
+                                  style={{ width: `${Math.min(100, Math.max(0, c.percentage || 0))}%` }}
+                                />
+                              </div>
+                              <span className="text-[10px] text-slate-400 font-medium">
+                                {c.percentage || 0}%
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </section>
+
+              {/* Top Vendors Card */}
               <section className={CARD_CHROME}>
-                <div className="border-b border-slate-100 px-5 py-4">
-                  <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                    <FiPackage size={15} className="text-indigo-600" /> Top Vendors
-                  </h3>
+                <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-100">
+                      <FiPackage size={16} />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">Top Vendors</h2>
+                      <p className="text-xs text-slate-500">Ranked by purchase spend</p>
+                    </div>
+                  </div>
+                  <Link
+                    to="/suppliers"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700 hover:underline transition-colors"
+                  >
+                    View All <FiArrowUpRight size={13} />
+                  </Link>
                 </div>
-                <MiniTable columns={['Vendor', 'Purchases']} data={topVendors.map((v) => [v.name, formatCurrency(v.amount)])} />
+                <div className="p-4 space-y-3">
+                  {topVendors.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-center text-slate-400">
+                      <FiPackage size={28} className="mb-2 text-slate-300" />
+                      <p className="text-xs font-medium text-slate-600">No vendor purchases recorded</p>
+                      <p className="text-[11px] text-slate-400">Try adjusting the date range or record purchase invoices</p>
+                    </div>
+                  ) : (
+                    topVendors.map((v: any, idx: number) => {
+                      const rank = v.rank || idx + 1;
+                      const initials = (v.name || 'VN')
+                        .split(' ')
+                        .map((p: string) => p[0])
+                        .filter(Boolean)
+                        .slice(0, 2)
+                        .join('')
+                        .toUpperCase();
+                      const vendorUrl = `/suppliers?search=${encodeURIComponent(v.name)}`;
+                      return (
+                        <div
+                          key={v.id || idx}
+                          className="group flex items-center justify-between rounded-xl border border-slate-100 bg-white p-3 hover:border-indigo-200 hover:bg-indigo-50/20 transition-all duration-150"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            {/* Rank badge */}
+                            <span
+                              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                                rank === 1
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                  : rank === 2
+                                  ? 'bg-slate-200 text-slate-700 border border-slate-300'
+                                  : rank === 3
+                                  ? 'bg-orange-100 text-orange-800 border border-orange-300'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {rank}
+                            </span>
+                            {/* Initials Avatar */}
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-100/70 text-indigo-800 font-bold text-xs">
+                              {initials}
+                            </div>
+                            {/* Vendor details */}
+                            <div className="min-w-0 flex-1">
+                              <Link
+                                to={vendorUrl}
+                                className="font-semibold text-xs text-slate-900 group-hover:text-indigo-700 truncate block hover:underline transition-colors"
+                                title={v.name}
+                              >
+                                {v.name}
+                              </Link>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
+                                <span className="text-[10px] text-slate-500 shrink-0">{v.invoice_count || 1} purchases</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Financial metric & share */}
+                          <div className="text-right shrink-0 pl-3">
+                            <span className="block font-bold text-xs text-slate-900">
+                              {formatCurrency(v.amount)}
+                            </span>
+                            <div className="flex items-center justify-end gap-1.5 mt-1">
+                              <div className="w-16 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-indigo-500"
+                                  style={{ width: `${Math.min(100, Math.max(0, v.percentage || 0))}%` }}
+                                />
+                              </div>
+                              <span className="text-[10px] text-slate-400 font-medium">
+                                {v.percentage || 0}%
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </section>
             </div>
           </div>
@@ -1389,7 +1748,7 @@ export function DashboardPage() {
           <div className="space-y-6">
             <section className={CARD_CHROME}>
               <div className="border-b border-slate-100 px-5 py-4">
-                <h3 className="text-sm font-bold text-slate-900">Enterprise P&L Waterfall</h3>
+                <h2 className="text-sm font-bold text-slate-900">Enterprise P&L Waterfall</h2>
                 <p className="text-xs text-slate-500">Revenue → COGS → Gross Profit → OpEx → Net Profit</p>
               </div>
               <div className="p-5">
@@ -1416,7 +1775,7 @@ export function DashboardPage() {
                 <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
                   <div className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-50 text-indigo-600"><FiClock size={14} /></div>
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900">Receivables Aging</h3>
+                    <h2 className="text-sm font-bold text-slate-900">Receivables Aging</h2>
                     <p className="text-[11px] text-slate-500">Uncollected customer balances</p>
                   </div>
                 </div>
@@ -1454,7 +1813,7 @@ export function DashboardPage() {
                 <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
                   <div className="grid h-8 w-8 place-items-center rounded-lg bg-amber-50 text-amber-600"><FiAlertTriangle size={14} /></div>
                   <div>
-                    <h3 className="text-sm font-bold text-slate-900">Payables Aging</h3>
+                    <h2 className="text-sm font-bold text-slate-900">Payables Aging</h2>
                     <p className="text-[11px] text-slate-500">Unsettled vendor liabilities</p>
                   </div>
                 </div>
@@ -1492,7 +1851,7 @@ export function DashboardPage() {
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
               <section className={CARD_CHROME}>
                 <div className="border-b border-slate-100 px-5 py-4">
-                  <h3 className="text-sm font-bold text-slate-900">Expenses by Category</h3>
+                  <h2 className="text-sm font-bold text-slate-900">Expenses by Category</h2>
                 </div>
                 <div className="p-5">
                   {expenseBreakdown.length === 0 ? (
@@ -1515,7 +1874,7 @@ export function DashboardPage() {
 
               <section className={`${CARD_CHROME} lg:col-span-2`}>
                 <div className="border-b border-slate-100 px-5 py-4">
-                  <h3 className="text-sm font-bold text-slate-900">Recent Operating Expenses</h3>
+                  <h2 className="text-sm font-bold text-slate-900">Recent Operating Expenses</h2>
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs">
@@ -1568,7 +1927,7 @@ export function DashboardPage() {
 
             <section className={CARD_CHROME}>
               <div className="border-b border-slate-100 px-5 py-4">
-                <h3 className="text-sm font-bold text-slate-900">Payment Channels & Mode Summary</h3>
+                <h2 className="text-sm font-bold text-slate-900">Payment Channels & Mode Summary</h2>
               </div>
               <div className="grid grid-cols-1 items-center gap-6 p-5 md:grid-cols-2">
                 <div className="h-56 w-full">
@@ -1623,7 +1982,7 @@ export function DashboardPage() {
               <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
                 <div className="grid h-8 w-8 place-items-center rounded-lg bg-amber-50 text-amber-600"><FiAlertCircle size={14} /></div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Products Requiring Restocking</h3>
+                  <h2 className="text-sm font-bold text-slate-900">Products Requiring Restocking</h2>
                   <p className="text-[11px] text-slate-500">{lowStockProducts.length} items below reorder threshold</p>
                 </div>
               </div>
@@ -1663,7 +2022,7 @@ export function DashboardPage() {
             <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
               <div className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-50 text-indigo-600"><FiShield size={14} /></div>
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Authentication & System Audit Trail</h3>
+                <h2 className="text-sm font-bold text-slate-900">Authentication & System Audit Trail</h2>
                 <p className="text-[11px] text-slate-500">Verified security activity from backend logs</p>
               </div>
             </div>

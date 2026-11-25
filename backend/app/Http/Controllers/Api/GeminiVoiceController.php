@@ -199,26 +199,36 @@ class GeminiVoiceController extends Controller
             $expireTime = now()->addMinutes(30)->toIso8601String();
             $newSessionExpireTime = now()->addMinutes(2)->toIso8601String();
 
-            // Request ephemeral token from Gemini
-            $response = Http::timeout(15)
-                ->withHeaders([
-                    'Content-Type' => 'application/json',
+            $tokenName = null;
+            $authType = 'ephemeral';
+
+            $verifySsl = filter_var(env('GEMINI_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN);
+
+            try {
+                // Request ephemeral token from Gemini with resilience
+                $httpReq = Http::timeout(6)->withHeaders([
+                    'Content-Type'   => 'application/json',
                     'x-goog-api-key' => $apiKey,
-                ])
-                ->post('https://generativelanguage.googleapis.com/v1beta/auth_tokens', [
-                    'uses' => 10,
-                    'expireTime' => $expireTime,
+                ]);
+                if (!$verifySsl) {
+                    $httpReq = $httpReq->withoutVerifying();
+                }
+
+                $response = $httpReq->post('https://generativelanguage.googleapis.com/v1beta/auth_tokens', [
+                    'uses'                 => 10,
+                    'expireTime'           => $expireTime,
                     'newSessionExpireTime' => $newSessionExpireTime,
                 ]);
 
-            $tokenName = null;
-            $authType = 'ephemeral';
-            if ($response->successful()) {
-                $data = $response->json();
-                $tokenName = $data['name'] ?? null;
+                if ($response->successful()) {
+                    $data = $response->json();
+                    $tokenName = $data['name'] ?? null;
+                }
+            } catch (\Throwable $tokenEx) {
+                Log::info('Ephemeral token endpoint skipped or failed: ' . $tokenEx->getMessage());
             }
 
-            // Fallback: If AI Studio API key doesn't support ephemeral token endpoint,
+            // Fallback: If AI Studio API key doesn't support ephemeral token endpoint or call failed,
             // pass apiKey directly with auth_type: 'key' so client connects via ?key=
             if (!$tokenName && !empty($apiKey)) {
                 $tokenName = $apiKey;

@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Company;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Auth;
 
 class CompanyController extends Controller
 {
@@ -15,7 +17,15 @@ class CompanyController extends Controller
      */
     public function index()
     {
-        return Company::orderBy('name')->paginate(15);
+        $user = Auth::user();
+        $isAdmin = $user && ($user->hasRole('Admin') || $user->hasRole('Super Admin'));
+
+        $query = Company::orderBy('name');
+        if (!$isAdmin && $user?->company_id) {
+            $query->where('id', (int) $user->company_id);
+        }
+
+        return $query->paginate(15);
     }
 
     /**
@@ -23,6 +33,11 @@ class CompanyController extends Controller
      */
     public function store(Request $request)
     {
+        $user = Auth::user();
+        if ($user && !$user->hasRole('Admin') && !$user->hasRole('Super Admin')) {
+            abort(403, 'Only system administrators can create companies.');
+        }
+
         $data = $request->validate([
             'name'       => 'required|string|max:255',
             'code'       => 'required|string|max:100|unique:companies,code',
@@ -46,6 +61,11 @@ class CompanyController extends Controller
      */
     public function show(Company $company)
     {
+        $user = Auth::user();
+        if ($user && !$user->canAccessCompany($company->id)) {
+            abort(403, 'Unauthorized company access.');
+        }
+
         return $company;
     }
 
@@ -54,6 +74,11 @@ class CompanyController extends Controller
      */
     public function update(Request $request, Company $company)
     {
+        $user = Auth::user();
+        if ($user && !$user->canAccessCompany($company->id)) {
+            abort(403, 'Unauthorized company access.');
+        }
+
         $data = $request->validate([
             'name'       => 'required|string|max:255',
             'code'       => 'required|string|max:100|unique:companies,code,' . $company->id,
@@ -77,6 +102,11 @@ class CompanyController extends Controller
      */
     public function destroy(Company $company)
     {
+        $user = Auth::user();
+        if ($user && !$user->hasRole('Admin') && !$user->hasRole('Super Admin')) {
+            abort(403, 'Only system administrators can delete companies.');
+        }
+
         $company->delete();
 
         return response()->noContent();

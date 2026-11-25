@@ -4,12 +4,18 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\PurchaseInvoice;
+use App\Models\PurchaseInvoiceItem;
 use App\Models\Product;
 use App\Models\StockMovement;
 use App\Models\ProductWarehouseStock;
 use App\Models\ProductPurchasePriceHistory;
 use App\Models\Warehouse;
 use App\Models\Branch;
+use App\Models\GoodsReceipt;
+use App\Models\GoodsReceiptItem;
+use App\Models\AuditLog;
+use App\Services\TenantContext;
+use App\Services\IdempotencyService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -140,12 +146,17 @@ class PurchaseInvoiceController extends Controller
             ->orderByDesc('purchase_date')
             ->orderByDesc('id');
 
-        if ($request->filled('company_id')) {
-            $query->where('company_id', $request->integer('company_id'));
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? $request->integer('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? $request->integer('branch_id') : null
+        );
+
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
         }
 
-        if ($request->filled('branch_id')) {
-            $query->where('branch_id', $request->integer('branch_id'));
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
         }
 
         if ($request->filled('supplier_id')) {
@@ -180,6 +191,17 @@ class PurchaseInvoiceController extends Controller
         $dateTo = $request->input('date_to') ?? $request->input('to_date') ?? $request->input('end_date');
         if ($dateTo) {
             $query->whereDate('purchase_date', '<=', $dateTo);
+        }
+
+        if (!$dateFrom && !$dateTo) {
+            $fyParam = $request->input('financial_year') ?? $request->input('fy') ?? $request->header('X-Financial-Year');
+            if ($fyParam && strtolower(trim((string) $fyParam)) !== 'all' && strtolower(trim((string) $fyParam)) !== 'all time') {
+                $fyRange = \App\Services\FinancialYearService::getFinancialYearRange($fyParam);
+                if (!$fyRange['is_all']) {
+                    $query->whereDate('purchase_date', '>=', $fyRange['start_date'])
+                          ->whereDate('purchase_date', '<=', $fyRange['end_date']);
+                }
+            }
         }
 
         $perPage = $request->input('per_page');
@@ -469,6 +491,43 @@ class PurchaseInvoiceController extends Controller
 
         $existingColumns = $this->existingPurchaseInvoiceColumns();
 
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($validated['company_id']) ? (int) $validated['company_id'] : null,
+            isset($validated['branch_id']) ? (int) $validated['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $validated['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null && empty($validated['branch_id'])) {
+            $validated['branch_id'] = $scopedBranchId;
+        }
+
+        $idempotencyKey = $request->header('X-Idempotency-Key') ?? $request->input('idempotency_key');
+
+        return IdempotencyService::run($idempotencyKey, 'purchases.store', function () use (
+            $validated,
+            $branch,
+            $warehouse,
+            $subtotal,
+            $billDiscount,
+            $totalTaxWithPacking,
+            $shippingCharges,
+            $packingCharges,
+            $otherChargesTotal,
+            $roundOff,
+            $grandTotal,
+            $processedItems,
+            $validatedPayments,
+            $netPaidAmount,
+            $paymentStatus,
+            $generalDiscountType,
+            $generalDiscountPercent,
+            $generalDiscountEnteredAmt,
+            $generalDiscountApplyType,
+            $packingApplyType,
+            $tcsPercent,
+            $existingColumns
+        ) {
         /** @var PurchaseInvoice $purchase */
         $purchase = DB::transaction(function () use (
             $validated,
@@ -549,8 +608,8 @@ class PurchaseInvoiceController extends Controller
                 $stockBefore   = (float) ($product->stock_quantity ?? 0);
                 $stockAfter    = $stockBefore + $quantity;
 
-                $product->stock_quantity = $stockAfter;
-                $product->purchase_price = $purchasePrice;
+                $product->stock_quantity = (string) round($stockAfter, 3);
+                $product->purchase_price = (string) round($purchasePrice, 2);
                 $product->save();
 
                 StockMovement::create([
@@ -628,17 +687,24 @@ class PurchaseInvoiceController extends Controller
             'data'        => $purchase,
             'message'     => 'Purchase invoice created successfully',
         ], 201);
+        });
     }
 
     public function show($id)
     {
-        // FIX: include company relation.
         $purchase = PurchaseInvoice::with([
             'company',
+            'branch',
+            'warehouseRelation',
             'supplier',
             'items.product',
             'payments',
+            'goodsReceipts.warehouse:id,name',
+            'goodsReceipts.creator:id,name',
+            'goodsReceipts.items.product:id,name,sku',
         ])->findOrFail($id);
+
+        TenantContext::authorize($purchase);
 
         return response()->json([
             'success' => true,
@@ -650,6 +716,15 @@ class PurchaseInvoiceController extends Controller
     public function update(Request $request, $id)
     {
         $purchase = PurchaseInvoice::with(['items', 'payments'])->findOrFail($id);
+        TenantContext::authorize($purchase);
+
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? $request->integer('company_id') : null,
+            $request->filled('branch_id') ? $request->integer('branch_id') : null
+        );
+        if ($scopedCompanyId !== null) {
+            $request->merge(['company_id' => $scopedCompanyId]);
+        }
 
         Log::debug('Purchase invoice update request', [
             'user_id'     => Auth::id(),
@@ -934,7 +1009,7 @@ class PurchaseInvoiceController extends Controller
                 $stockBefore = (float) ($product->stock_quantity ?? 0);
                 $stockAfter  = $stockBefore - $qty;
 
-                $product->stock_quantity = $stockAfter;
+                $product->stock_quantity = (string) round($stockAfter, 3);
                 $product->save();
 
                 StockMovement::create([
@@ -980,8 +1055,8 @@ class PurchaseInvoiceController extends Controller
                 $stockBefore = (float) ($product->stock_quantity ?? 0);
                 $stockAfter  = $stockBefore + $qty;
 
-                $product->stock_quantity = $stockAfter;
-                $product->purchase_price = $price;
+                $product->stock_quantity = (string) round($stockAfter, 3);
+                $product->purchase_price = (string) round($price, 2);
                 $product->save();
 
                 StockMovement::create([
@@ -1100,6 +1175,7 @@ class PurchaseInvoiceController extends Controller
     public function destroy($id)
     {
         $purchase = PurchaseInvoice::with(['items', 'payments'])->findOrFail($id);
+        TenantContext::authorize($purchase);
 
         Log::debug('Purchase invoice delete request', [
             'user_id'         => Auth::id(),
@@ -1141,7 +1217,7 @@ class PurchaseInvoiceController extends Controller
                 $stockBefore = (float) ($product->stock_quantity ?? 0);
                 $stockAfter  = $stockBefore - $qty;
 
-                $product->stock_quantity = $stockAfter;
+                $product->stock_quantity = (string) round($stockAfter, 3);
                 $product->save();
 
                 StockMovement::create([
@@ -1211,6 +1287,7 @@ class PurchaseInvoiceController extends Controller
 
         $result = DB::transaction(function () use ($validated, $id) {
             $purchase = PurchaseInvoice::lockForUpdate()->findOrFail($id);
+            TenantContext::authorize($purchase);
 
             $payment = $purchase->payments()->create([
                 'company_id'        => $purchase->company_id,
@@ -1252,6 +1329,26 @@ class PurchaseInvoiceController extends Controller
             'payment' => $result['payment'],
             'message' => 'Payment added successfully',
         ], 201);
+    }
+
+    public function updateStatus(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'string', 'in:draft,ordered,partially_received,received,cancelled'],
+        ]);
+
+        $purchase = PurchaseInvoice::findOrFail($id);
+        TenantContext::authorize($purchase);
+
+        $purchase->update([
+            'status' => $validated['status'],
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'data'    => $purchase->fresh(['company', 'supplier', 'items.product', 'payments']),
+            'message' => "Purchase invoice status updated to '{$validated['status']}' successfully",
+        ]);
     }
 
     private function resolveBranch(int $companyId, string $branchName = 'Main Branch'): Branch
@@ -1307,5 +1404,268 @@ class PurchaseInvoiceController extends Controller
         }
 
         return $warehouse;
+    }
+
+    public function goodsReceipts($id)
+    {
+        $purchase = PurchaseInvoice::findOrFail($id);
+        TenantContext::authorize($purchase);
+
+        $receipts = $purchase->goodsReceipts()
+            ->with(['warehouse:id,name', 'creator:id,name', 'items.product:id,name,sku'])
+            ->orderByDesc('id')
+            ->get();
+
+        return response()->json([
+            'success' => true,
+            'data'    => $receipts,
+        ]);
+    }
+
+    public function storeGoodsReceipt(Request $request, $id)
+    {
+        $idempotencyKey = $request->header('X-Idempotency-Key') ?: $request->input('idempotency_key');
+
+        return IdempotencyService::run($idempotencyKey, 'purchases.goods_receipt.' . $id, function () use ($request, $id) {
+            $purchase = PurchaseInvoice::with('items')->lockForUpdate()->findOrFail($id);
+            TenantContext::authorize($purchase);
+
+            $validated = $request->validate([
+                'warehouse_id'              => ['required', 'integer', $this->existsLive('warehouses')],
+                'receipt_date'              => ['required', 'date'],
+                'challan_number'            => ['nullable', 'string', 'max:150'],
+                'notes'                     => ['nullable', 'string', 'max:1000'],
+                'items'                     => ['required', 'array', 'min:1'],
+                'items.*.purchase_invoice_item_id' => ['required', 'integer'],
+                'items.*.received_quantity' => ['required', 'numeric', 'min:0'],
+                'items.*.remarks'           => ['nullable', 'string', 'max:255'],
+            ]);
+
+            $warehouse = Warehouse::findOrFail($validated['warehouse_id']);
+            TenantContext::authorize($warehouse);
+
+            return DB::transaction(function () use ($purchase, $warehouse, $validated) {
+                // Map existing items
+                $itemsMap = $purchase->items->keyBy('id');
+                $receiptItemsData = [];
+                $totalNewlyReceived = 0.0;
+
+                foreach ($validated['items'] as $entry) {
+                    $itemId = (int) $entry['purchase_invoice_item_id'];
+                    $recvQty = round((float) $entry['received_quantity'], 3);
+
+                    if ($recvQty <= 0) {
+                        continue;
+                    }
+
+                    if (!$itemsMap->has($itemId)) {
+                        throw ValidationException::withMessages([
+                            'items' => ["Item #{$itemId} does not belong to this purchase order."],
+                        ]);
+                    }
+
+                    /** @var PurchaseInvoiceItem $pItem */
+                    $pItem = $itemsMap->get($itemId);
+                    $orderedQty = (float) $pItem->quantity;
+                    $alreadyRecv = (float) ($pItem->received_quantity ?? 0);
+                    $maxPermitted = round(max(0, $orderedQty - $alreadyRecv), 3);
+
+                    if ($recvQty > $maxPermitted + 0.0001) {
+                        throw ValidationException::withMessages([
+                            'items' => ["Cannot receive {$recvQty} for '{$pItem->product_name}'. Remaining ordered quantity is {$maxPermitted}."],
+                        ]);
+                    }
+
+                    $receiptItemsData[] = [
+                        'purchase_invoice_item' => $pItem,
+                        'received_quantity'     => $recvQty,
+                        'ordered_quantity'      => $orderedQty,
+                        'remarks'               => $entry['remarks'] ?? null,
+                    ];
+
+                    $totalNewlyReceived += $recvQty;
+                }
+
+                if (empty($receiptItemsData)) {
+                    throw ValidationException::withMessages([
+                        'items' => ['At least one item must have a received quantity greater than 0.'],
+                    ]);
+                }
+
+                // Generate Receipt Number: GRN-PUR-{ID}-{Count+1}
+                $count = $purchase->goodsReceipts()->count() + 1;
+                $cleanPo = preg_replace('/[^A-Za-z0-9\-]/', '', (string)$purchase->purchase_number);
+                $receiptNumber = 'GRN-' . ($cleanPo ?: $purchase->id) . '-' . str_pad((string)$count, 2, '0', STR_PAD_LEFT);
+                if (GoodsReceipt::where('receipt_number', $receiptNumber)->exists()) {
+                    $receiptNumber .= '-' . strtoupper(substr(uniqid(), -4));
+                }
+
+                $receipt = GoodsReceipt::create([
+                    'purchase_invoice_id' => $purchase->id,
+                    'receipt_number'      => $receiptNumber,
+                    'warehouse_id'        => $warehouse->id,
+                    'company_id'          => $purchase->company_id,
+                    'branch_id'           => $purchase->branch_id,
+                    'receipt_date'        => $validated['receipt_date'],
+                    'challan_number'      => $validated['challan_number'] ?? null,
+                    'status'              => 'completed',
+                    'notes'               => $validated['notes'] ?? null,
+                    'created_by'          => Auth::id(),
+                ]);
+
+                foreach ($receiptItemsData as $rItem) {
+                    /** @var PurchaseInvoiceItem $pItem */
+                    $pItem = $rItem['purchase_invoice_item'];
+                    $recvQty = $rItem['received_quantity'];
+
+                    $receipt->items()->create([
+                        'purchase_invoice_item_id' => $pItem->id,
+                        'product_id'               => $pItem->product_id,
+                        'ordered_quantity'         => $rItem['ordered_quantity'],
+                        'received_quantity'        => $recvQty,
+                        'unit_price'               => (float) $pItem->purchase_price,
+                        'remarks'                  => $rItem['remarks'],
+                    ]);
+
+                    // Update received_quantity on line item
+                    $pItem->received_quantity = (float) ($pItem->received_quantity ?? 0) + $recvQty;
+                    $pItem->save();
+
+                    // Update stock and stock movement if item is linked to a product
+                    if ($pItem->product_id) {
+                        $product = Product::lockForUpdate()->find($pItem->product_id);
+                        if ($product) {
+                            $stockBefore = (float) ($product->stock_quantity ?? 0);
+                            $stockAfter  = $stockBefore + $recvQty;
+                            $product->stock_quantity = (string) round($stockAfter, 3);
+                            $product->save();
+
+                            // ProductWarehouseStock
+                            $wStock = ProductWarehouseStock::getOrCreateStock(
+                                $product->id,
+                                $warehouse->id,
+                                $purchase->company_id,
+                                $purchase->branch_id
+                            );
+                            $wStock->quantity           = (float) ($wStock->quantity ?? 0) + $recvQty;
+                            $wStock->available_quantity = (float) ($wStock->available_quantity ?? 0) + $recvQty;
+                            $wStock->last_purchase_price = (float) $pItem->purchase_price;
+                            $wStock->save();
+
+                            // StockMovement ledger entry
+                            StockMovement::create([
+                                'product_id'       => $product->id,
+                                'warehouse_id'     => $warehouse->id,
+                                'company_id'       => $purchase->company_id,
+                                'branch_id'        => $purchase->branch_id,
+                                'transaction_type' => 'IN',
+                                'reference_type'   => 'purchase',
+                                'reference_id'     => $purchase->id,
+                                'quantity'         => $recvQty,
+                                'unit_price'       => (float) $pItem->purchase_price,
+                                'stock_before'     => $stockBefore,
+                                'stock_after'      => $stockAfter,
+                                'remark'           => "Goods Receipt #{$receipt->receipt_number} for PO #{$purchase->purchase_number}",
+                                'transaction_date' => $validated['receipt_date'],
+                                'created_by'       => Auth::id(),
+                            ]);
+                        }
+                    }
+                }
+
+                // Check overall fulfillment status
+                $purchase->refresh();
+                $allFullyReceived = true;
+                $anyReceived = false;
+
+                foreach ($purchase->items as $it) {
+                    $oQty = (float) $it->quantity;
+                    $rQty = (float) ($it->received_quantity ?? 0);
+                    if ($rQty > 0) {
+                        $anyReceived = true;
+                    }
+                    if ($rQty < $oQty - 0.0001) {
+                        $allFullyReceived = false;
+                    }
+                }
+
+                $newReceiptStatus = $allFullyReceived ? 'received' : ($anyReceived ? 'partially_received' : 'pending');
+                $purchase->receipt_status = $newReceiptStatus;
+                $purchase->status         = $newReceiptStatus;
+                $purchase->received_at    = now();
+                $purchase->warehouse_id   = $warehouse->id;
+                $purchase->warehouse      = $warehouse->name;
+                $purchase->save();
+
+                return response()->json([
+                    'success' => true,
+                    'message' => "Goods receipt {$receipt->receipt_number} created successfully and warehouse stock updated.",
+                    'data'    => [
+                        'receipt'  => $receipt->load(['warehouse:id,name', 'creator:id,name', 'items.product:id,name,sku']),
+                        'purchase' => $purchase->fresh([
+                            'company',
+                            'branch',
+                            'warehouseRelation',
+                            'supplier',
+                            'items.product',
+                            'payments',
+                            'goodsReceipts.warehouse:id,name',
+                            'goodsReceipts.creator:id,name',
+                            'goodsReceipts.items.product:id,name,sku',
+                        ]),
+                    ],
+                ], 201);
+            });
+        });
+    }
+
+    public function duplicate(Request $request, $id)
+    {
+        $original = PurchaseInvoice::with('items')->findOrFail($id);
+        TenantContext::authorize($original);
+
+        return DB::transaction(function () use ($original) {
+            $year = date('Y');
+            $rand = str_pad((string) mt_rand(1, 9999999), 7, '0', STR_PAD_LEFT);
+            $newNumber = "PUR-{$year}-{$rand}";
+            while (PurchaseInvoice::where('purchase_number', $newNumber)->exists()) {
+                $rand = str_pad((string) mt_rand(1, 9999999), 7, '0', STR_PAD_LEFT);
+                $newNumber = "PUR-{$year}-{$rand}";
+            }
+
+            $newPurchase = $original->replicate([
+                'paid_amount',
+                'payment_status',
+                'payment_date',
+                'payment_reference',
+                'payment_notes',
+                'receipt_status',
+                'received_at',
+                'deleted_at',
+            ]);
+
+            $newPurchase->purchase_number = $newNumber;
+            $newPurchase->purchase_date   = now()->toDateString();
+            $newPurchase->due_date        = null;
+            $newPurchase->status          = 'draft';
+            $newPurchase->payment_status  = 'unpaid';
+            $newPurchase->paid_amount     = 0;
+            $newPurchase->save();
+
+            foreach ($original->items as $item) {
+                $clonedItem = $item->replicate([
+                    'received_quantity',
+                ]);
+                $clonedItem->purchase_invoice_id = $newPurchase->id;
+                $clonedItem->received_quantity   = 0;
+                $clonedItem->save();
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => "Purchase {$original->purchase_number} duplicated successfully into {$newPurchase->purchase_number}.",
+                'data'    => $newPurchase->fresh(['company', 'branch', 'supplier', 'items.product']),
+            ], 201);
+        });
     }
 }

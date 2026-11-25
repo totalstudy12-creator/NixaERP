@@ -24,6 +24,7 @@ import { apiClient } from '../api';
 import { useAuthStore } from '../store/auth';
 import {
   speakWithAiAudio,
+  playAudioBase64,
   stopSpeech,
   primeSpeechEngine,
   isSpeechSynthesisSupported,
@@ -34,6 +35,8 @@ import {
 /* ------------------------------------------------------------------ */
 
 export type VoiceState = 'idle' | 'listening' | 'thinking' | 'speaking';
+export type VoiceLanguage = 'auto' | 'en-IN' | 'en-US' | 'hi-IN';
+const VOICE_LANG_KEY = 'raptor_voice_agent_lang_v1';
 
 export interface SpokenTurn {
   id: string;
@@ -184,6 +187,11 @@ export function FloatingVoiceAgent() {
   const [isMuted, setIsMuted] = useState(false);
   const [handsFree, setHandsFree] = useState(true);
   const [voicePersona, setVoicePersona] = useState('Aoede');
+  const [voiceLang, setVoiceLang] = useState<VoiceLanguage>(() => {
+    try {
+      return (window.localStorage.getItem(VOICE_LANG_KEY) as VoiceLanguage) || 'auto';
+    } catch { return 'auto'; }
+  });
   const [currentTranscript, setCurrentTranscript] = useState('');
   const [lastAgentReply, setLastAgentReply] = useState('');
   const [turns, setTurns] = useState<SpokenTurn[]>([]);
@@ -205,7 +213,12 @@ export function FloatingVoiceAgent() {
   const recognitionRef = useRef<any>(null);
   const isListeningRef = useRef(false);
   const handsFreeRef = useRef(true);
+  const isOpenRef = useRef(false);
+  const isMutedRef = useRef(false);
+  const voiceStateRef = useRef<VoiceState>('idle');
+  const voiceLangRef = useRef<VoiceLanguage>('auto');
   const silenceTimerRef = useRef<number | null>(null);
+  const restartTimeoutRef = useRef<number | null>(null);
   const accumulatedSpeechRef = useRef('');
   const abortControllerRef = useRef<AbortController | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -229,6 +242,22 @@ export function FloatingVoiceAgent() {
   }, [handsFree]);
 
   useEffect(() => {
+    isOpenRef.current = isOpen;
+  }, [isOpen]);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  useEffect(() => {
+    voiceStateRef.current = voiceState;
+  }, [voiceState]);
+
+  useEffect(() => {
+    voiceLangRef.current = voiceLang;
+  }, [voiceLang]);
+
+  useEffect(() => {
     if (showHistory && turnsEndRef.current) {
       try {
         turnsEndRef.current.scrollIntoView({ behavior: 'smooth' });
@@ -246,6 +275,10 @@ export function FloatingVoiceAgent() {
     if (silenceTimerRef.current) {
       window.clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
+    }
+    if (restartTimeoutRef.current) {
+      window.clearTimeout(restartTimeoutRef.current);
+      restartTimeoutRef.current = null;
     }
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -314,16 +347,39 @@ export function FloatingVoiceAgent() {
           text: t.text,
         }));
 
-        const res: any = await apiClient.geminiChat(clean, recentTurns);
+        let rawReply = '';
+        let audioBase64: string | null = null;
+
+        // Optimized single-roundtrip Live Voice Conversation with deep ERP context & native TTS
+        try {
+          const liveRes: any = await apiClient.liveConverse({
+            transcript: clean,
+            voice: voicePersona,
+            language: voiceLangRef.current === 'auto' ? 'hinglish' : voiceLangRef.current === 'hi-IN' ? 'hindi' : 'english',
+            history: recentTurns,
+            turn_id: String(Date.now()),
+          });
+
+          if (liveRes && (liveRes.reply_text || liveRes.response)) {
+            rawReply = liveRes.reply_text || liveRes.response;
+            audioBase64 = liveRes.audio_wav_base64 || null;
+          }
+        } catch (liveErr) {
+          console.warn('liveConverse fallback to geminiChat:', liveErr);
+        }
+
+        // Resilient fallback to standard chat if live converse did not return a response
+        if (!rawReply) {
+          const res: any = await apiClient.geminiChat(clean, recentTurns);
+          rawReply =
+            res?.response ||
+            res?.data?.response ||
+            res?.reply ||
+            res?.message ||
+            'I checked your ERP records, but received no response.';
+        }
 
         if (controller.signal.aborted) return;
-
-        const rawReply =
-          res?.response ||
-          res?.data?.response ||
-          res?.reply ||
-          res?.message ||
-          'I checked your ERP records, but received no response.';
 
         // Strip markdown internal tags
         const cleanReply = rawReply
@@ -341,15 +397,29 @@ export function FloatingVoiceAgent() {
         };
         setTurns((prev) => [...prev, assistantTurn]);
 
-        // Speak the response through device speakers
-        speakReply(cleanReply, () => {
-          // If hands-free mode is on and mic is not muted, continue listening!
+        const resumeListening = () => {
           if (handsFreeRef.current && !isMuted) {
             window.setTimeout(() => {
               startListeningSession();
-            }, 500);
+            }, 400);
           }
-        });
+        };
+
+        // If high-fidelity audio WAV is directly returned, play it with zero second-hop delay!
+        if (audioBase64) {
+          setVoiceState('speaking');
+          playAudioBase64(audioBase64, 'audio/wav')
+            .then(() => {
+              setVoiceState('idle');
+              resumeListening();
+            })
+            .catch(() => {
+              // Fallback to speech synthesis if audio buffer fails
+              speakReply(cleanReply, resumeListening);
+            });
+        } else {
+          speakReply(cleanReply, resumeListening);
+        }
       } catch (err: any) {
         if (controller.signal.aborted) return;
         const msg = err?.response?.data?.message || err?.message || 'Voice connection failed.';
@@ -365,11 +435,14 @@ export function FloatingVoiceAgent() {
   );
 
   /* Start microphone listening session */
-  const startListeningSession = useCallback(() => {
-    if (!canUseVoice || isMuted) return;
+  const startListeningSession = useCallback(async () => {
+    if (!canUseVoice || isMutedRef.current) return;
 
     primeSpeechEngine();
-    handleStopAll();
+    if (restartTimeoutRef.current) {
+      window.clearTimeout(restartTimeoutRef.current);
+      restartTimeoutRef.current = null;
+    }
 
     const w = window as any;
     const SR = w.SpeechRecognition || w.webkitSpeechRecognition;
@@ -379,11 +452,44 @@ export function FloatingVoiceAgent() {
       return;
     }
 
+    // Verify microphone permission proactively so user is prompted if needed
+    if (navigator.mediaDevices?.getUserMedia && !isListeningRef.current) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+      } catch (e: any) {
+        if (e?.name === 'NotAllowedError' || e?.name === 'PermissionDeniedError') {
+          setErrorMessage('Microphone access blocked. Please allow microphone in your browser address bar.');
+          setVoiceState('idle');
+          return;
+        }
+      }
+    }
+
+    if (recognitionRef.current) {
+      try { recognitionRef.current.abort(); } catch { /* ignore */ }
+      recognitionRef.current = null;
+    }
+
     try {
       const rec = new SR();
       rec.continuous = true;
       rec.interimResults = true;
-      rec.lang = 'en-US';
+
+      // Smart Language Resolution
+      let targetLang = 'en-IN';
+      const curLang = voiceLangRef.current;
+      if (curLang === 'hi-IN') {
+        targetLang = 'hi-IN';
+      } else if (curLang === 'en-US') {
+        targetLang = 'en-US';
+      } else if (curLang === 'en-IN') {
+        targetLang = 'en-IN';
+      } else {
+        const nav = (navigator.language || '').toLowerCase();
+        targetLang = nav.includes('hi') ? 'hi-IN' : nav.includes('in') ? 'en-IN' : 'en-US';
+      }
+      rec.lang = targetLang;
 
       accumulatedSpeechRef.current = '';
       if (silenceTimerRef.current) {
@@ -391,38 +497,67 @@ export function FloatingVoiceAgent() {
         silenceTimerRef.current = null;
       }
 
+      rec.onstart = () => {
+        isListeningRef.current = true;
+        setVoiceState('listening');
+        setErrorMessage(null);
+      };
+
       rec.onresult = (event: any) => {
         let fullTranscript = '';
+        let hasFinal = false;
+
         for (let i = 0; i < event.results.length; i++) {
-          fullTranscript += (event.results[i][0]?.transcript || '') + ' ';
+          const res = event.results[i];
+          const phrase = res[0]?.transcript || '';
+          fullTranscript += phrase + ' ';
+          if (res.isFinal) hasFinal = true;
         }
+
         const text = fullTranscript.trim();
         if (text) {
           accumulatedSpeechRef.current = text;
           setCurrentTranscript(text);
+          setVoiceState('listening');
 
-          // Adaptive silence debounce: 1200ms of silence sends the speech
           if (silenceTimerRef.current) {
             window.clearTimeout(silenceTimerRef.current);
           }
+
+          // Adaptive silence debounce: wait for pause after speech
+          const pauseTimeout = hasFinal ? 900 : 1300;
           silenceTimerRef.current = window.setTimeout(() => {
             const query = accumulatedSpeechRef.current.trim();
-            if (query) {
+            if (query && voiceStateRef.current !== 'thinking' && voiceStateRef.current !== 'speaking') {
               accumulatedSpeechRef.current = '';
               try { rec.stop(); } catch { /* ignore */ }
               isListeningRef.current = false;
               void processVoiceTurn(query);
             }
-          }, 1200);
+          }, pauseTimeout);
         }
       };
 
       rec.onerror = (e: any) => {
-        if (e?.error === 'not-allowed') {
-          setErrorMessage('Microphone blocked. Please grant access in browser permissions.');
+        const err = e?.error;
+        console.warn('[FloatingVoiceAgent] Recognition error event:', err);
+
+        if (err === 'not-allowed' || err === 'service-not-allowed') {
+          setErrorMessage('Microphone blocked. Please grant microphone access in browser permissions.');
+          isListeningRef.current = false;
+          setVoiceState('idle');
+          return;
         }
-        isListeningRef.current = false;
-        setVoiceState('idle');
+
+        if (err === 'audio-capture') {
+          setErrorMessage('Microphone device not found. Please connect or enable your microphone.');
+          isListeningRef.current = false;
+          setVoiceState('idle');
+          return;
+        }
+
+        // Note: 'no-speech', 'aborted', and 'network' are non-fatal in Web Speech API.
+        // We do NOT set voiceState to idle so the session remains active or onend restarts it.
       };
 
       rec.onend = () => {
@@ -431,11 +566,36 @@ export function FloatingVoiceAgent() {
           window.clearTimeout(silenceTimerRef.current);
           silenceTimerRef.current = null;
         }
+
+        // If user finished a spoken query right before recognition ended, process it
         const leftover = accumulatedSpeechRef.current.trim();
-        if (leftover) {
+        if (leftover && voiceStateRef.current !== 'thinking' && voiceStateRef.current !== 'speaking') {
           accumulatedSpeechRef.current = '';
           void processVoiceTurn(leftover);
-        } else if (voiceState === 'listening') {
+          return;
+        }
+
+        // Auto-restart if hands-free is active and agent is open
+        if (
+          isOpenRef.current &&
+          handsFreeRef.current &&
+          !isMutedRef.current &&
+          voiceStateRef.current !== 'thinking' &&
+          voiceStateRef.current !== 'speaking'
+        ) {
+          if (restartTimeoutRef.current) window.clearTimeout(restartTimeoutRef.current);
+          restartTimeoutRef.current = window.setTimeout(() => {
+            if (
+              isOpenRef.current &&
+              handsFreeRef.current &&
+              !isMutedRef.current &&
+              voiceStateRef.current !== 'thinking' &&
+              voiceStateRef.current !== 'speaking'
+            ) {
+              void startListeningSession();
+            }
+          }, 200);
+        } else if (voiceStateRef.current === 'listening') {
           setVoiceState('idle');
         }
       };
@@ -444,11 +604,12 @@ export function FloatingVoiceAgent() {
       rec.start();
       isListeningRef.current = true;
       setVoiceState('listening');
-    } catch {
+    } catch (err: any) {
+      console.warn('[FloatingVoiceAgent] Failed to start recognition:', err);
       isListeningRef.current = false;
       setVoiceState('idle');
     }
-  }, [canUseVoice, isMuted, handleStopAll, processVoiceTurn, voiceState]);
+  }, [canUseVoice, processVoiceTurn]);
 
   /* Open / Close handling */
   const toggleAgent = useCallback(() => {
@@ -584,6 +745,34 @@ export function FloatingVoiceAgent() {
               </div>
 
               <div className="flex items-center justify-between">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
+                  Spoken Language
+                </label>
+                <select
+                  value={voiceLang}
+                  onChange={(e) => {
+                    const l = e.target.value as VoiceLanguage;
+                    setVoiceLang(l);
+                    try {
+                      window.localStorage.setItem(VOICE_LANG_KEY, l);
+                    } catch { /* ignore */ }
+                    if (isListeningRef.current) {
+                      handleStopAll();
+                      window.setTimeout(() => {
+                        void startListeningSession();
+                      }, 250);
+                    }
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 outline-none shadow-xs"
+                >
+                  <option value="auto">Auto (Hinglish / English)</option>
+                  <option value="en-IN">English (India)</option>
+                  <option value="en-US">English (US)</option>
+                  <option value="hi-IN">Hindi (हिंदी)</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
                   Hands-Free Loop
                 </span>
@@ -694,18 +883,29 @@ export function FloatingVoiceAgent() {
               {/* Live Subtitle Transcript */}
               <div className="mt-3.5 w-full min-h-[58px] rounded-2xl border border-slate-200 bg-slate-50 p-3 text-center">
                 {currentTranscript ? (
-                  <p className="text-xs font-semibold text-emerald-800">
-                    <span className="text-[10px] uppercase font-bold text-emerald-600 tracking-wider mr-1.5">You:</span>
-                    "{currentTranscript}"
-                  </p>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-600">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping" />
+                      <span>Recognized Speech</span>
+                    </div>
+                    <p className="text-xs font-semibold text-slate-900 leading-snug">
+                      "{currentTranscript}"
+                    </p>
+                  </div>
                 ) : lastAgentReply ? (
                   <p className="text-xs font-medium text-slate-800 line-clamp-2">
                     <span className="text-[10px] uppercase font-bold text-indigo-600 tracking-wider mr-1.5">Agent:</span>
                     "{lastAgentReply}"
                   </p>
                 ) : (
-                  <p className="text-xs text-slate-400 italic">
-                    Tap the microphone or speak anytime. Continuous hands-free active.
+                  <p className="text-xs text-slate-500 font-medium">
+                    {voiceState === 'listening'
+                      ? '🎙️ Listening... speak naturally anytime'
+                      : voiceState === 'thinking'
+                      ? '⚡ Processing with ERP data...'
+                      : voiceState === 'speaking'
+                      ? '🔊 Speaking response...'
+                      : 'Tap microphone or start speaking'}
                   </p>
                 )}
               </div>

@@ -38,6 +38,7 @@ import { apiClient } from '../api';
 import { useNotification } from '../components/NotificationContext';
 import { addAppLog } from '../services/appLogger';
 import { useAuthStore } from '../store/auth';
+import { useFyStore } from '../store/fyStore';
 import InvoicePrint from '../components/InvoicePrint';
 import BulkInvoicePrint from '../components/BulkInvoicePrint';
 
@@ -825,6 +826,7 @@ function RowActions({
 export function InvoicesPage() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
+  const selectedFy = useFyStore((s) => s.selectedFy);
   const { showError, showSuccess } = useNotification();
   const { can, isAuthenticated, loadingUser } = usePagePermissions();
 
@@ -958,9 +960,10 @@ export function InvoicesPage() {
       delivery_status: deliveryStatus !== 'all' ? deliveryStatus : undefined,
       date_from: dateFrom || undefined,
       date_to: dateTo || undefined,
+      financial_year: selectedFy !== 'All Time' ? selectedFy : undefined,
       sort_by: sortBy, sort_dir: sortDir,
     }),
-    [page, perPage, search, companyId, branchId, invoiceStatus, paymentState, deliveryStatus, dateFrom, dateTo, sortBy, sortDir],
+    [page, perPage, search, companyId, branchId, invoiceStatus, paymentState, deliveryStatus, dateFrom, dateTo, selectedFy, sortBy, sortDir],
   );
 
   const loadInvoices = useCallback(async () => {

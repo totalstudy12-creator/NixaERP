@@ -347,6 +347,10 @@ export const deliveryService = {
     return api.post<{ status: string; message: string; data: DeliveryOrder }>(`/deliveries/orders/${id}/schedule`, data);
   },
 
+  rescheduleOrder(id: number, data: { expected_delivery_date: string; expected_delivery_time?: string; priority?: string; reason?: string; remarks?: string }) {
+    return api.post<{ status: string; message: string; data: DeliveryOrder }>(`/deliveries/orders/${id}/reschedule`, data);
+  },
+
   cancelOrder(id: number, reason: string) {
     return api.post<{ status: string; message: string; data: DeliveryOrder }>(`/deliveries/orders/${id}/cancel`, { reason });
   },
@@ -425,6 +429,26 @@ export const deliveryService = {
 
   dispatchTrip(tripId: number, data?: { actual_departure?: string; odometer_start?: number; remarks?: string }) {
     return api.post<{ status: string; message: string; data: DeliveryTrip }>(`/deliveries/trips/${tripId}/dispatch`, data || {});
+  },
+
+  cancelTrip(tripId: number, reason: string) {
+    return api.post<{ status: string; message: string; data: DeliveryTrip }>(`/deliveries/trips/${tripId}/cancel`, { reason });
+  },
+
+  rescheduleTrip(tripId: number, data: { planned_date: string; planned_departure?: string; expected_return?: string; remarks?: string; sync_order_dates?: boolean }) {
+    return api.post<{ status: string; message: string; data: DeliveryTrip }>(`/deliveries/trips/${tripId}/reschedule`, data);
+  },
+
+  addStopToTrip(tripId: number, deliveryOrderId: number) {
+    return api.post<{ status: string; message: string; data: DeliveryTrip }>(`/deliveries/trips/${tripId}/add-stop`, { delivery_order_id: deliveryOrderId });
+  },
+
+  removeStopFromTrip(tripId: number, stopId: number) {
+    return api.delete<{ status: string; message: string; data: DeliveryTrip }>(`/deliveries/trips/${tripId}/stops/${stopId}`);
+  },
+
+  getTripManifest(tripId: number) {
+    return api.get<{ status: string; data: any }>(`/deliveries/trips/${tripId}/manifest`);
   },
 
   closeTrip(tripId: number, data?: { actual_return?: string; odometer_end?: number; force_close?: boolean; remarks?: string }) {

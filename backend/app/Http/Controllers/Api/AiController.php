@@ -145,7 +145,8 @@ class AiController extends Controller
             'gemini-3.8-flash-lite-tts',
             'gemini-3.1-flash-tts-preview',
             'gemini-2.5-flash-preview-tts',
-            'gemini-2.5-pro-preview-tts',
+            'gemini-2.5-flash',
+            'gemini-2.0-flash',
         ];
 
         $payload = [
@@ -172,7 +173,7 @@ class AiController extends Controller
         foreach ($modelsToTry as $model) {
             $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
             try {
-                $httpReq = Http::timeout(4)->withHeaders([
+                $httpReq = Http::timeout(12)->withHeaders([
                     'Content-Type'   => 'application/json',
                     'x-goog-api-key' => $apiKey,
                 ]);
@@ -770,15 +771,14 @@ class AiController extends Controller
                 'parts' => [['text' => $userText]],
             ];
 
-            // Verified working Gemini models prioritized with fast failover
+            // Verified working Gemini models prioritized with fast failover (fastest first)
             $modelsToTry = [
+                'gemini-3.5-flash-lite',
                 'gemini-3.5-flash',
-                'gemini-3.8-flash',
+                'gemini-flash-latest',
                 'gemini-3.6-flash',
                 'gemini-3.7-flash',
-                'gemini-3.5-flash-lite',
-                'gemini-flash-latest',
-                'gemini-2.5-flash',
+                'gemini-3.8-flash',
             ];
 
             $verifySsl = filter_var(env('GEMINI_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN);
@@ -786,7 +786,7 @@ class AiController extends Controller
             foreach ($modelsToTry as $m) {
                 try {
                     $url = "https://generativelanguage.googleapis.com/v1beta/models/{$m}:generateContent";
-                    $httpReq = Http::timeout(3)->withHeaders([
+                    $httpReq = Http::timeout(8)->withHeaders([
                         'Content-Type'   => 'application/json',
                         'x-goog-api-key' => $rawKey,
                     ]);

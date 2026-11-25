@@ -150,13 +150,38 @@ class DeliveryService
     {
         return DB::transaction(function () use ($order, $data, $user) {
             $prevStatus = $order->status;
+
+            // If order was attached to an un-dispatched trip, detach it and recalculate trip
+            if ($order->current_trip_id) {
+                $trip = DeliveryTrip::find($order->current_trip_id);
+                if ($trip && in_array($trip->status, ['draft', 'planned', 'vehicle_assigned', 'loading_pending', 'loading_in_progress', 'ready_for_dispatch'])) {
+                    DeliveryTripStop::where('delivery_trip_id', $trip->id)
+                        ->where('delivery_order_id', $order->id)
+                        ->delete();
+                    
+                    DeliveryLoadingItem::where('delivery_trip_id', $trip->id)
+                        ->where('delivery_order_id', $order->id)
+                        ->delete();
+
+                    $remainingStops = DeliveryTripStop::where('delivery_trip_id', $trip->id)->count();
+                    $trip->update([
+                        'total_customers' => $remainingStops,
+                        'total_quantity' => DeliveryLoadingItem::where('delivery_trip_id', $trip->id)->sum('planned_quantity'),
+                    ]);
+                }
+            }
+
             $order->update([
+                'current_trip_id' => null,
                 'expected_delivery_date' => $data['expected_delivery_date'],
                 'expected_delivery_time' => $data['expected_delivery_time'] ?? $order->expected_delivery_time,
+                'priority' => $data['priority'] ?? $order->priority,
+                'delivery_instructions' => $data['delivery_instructions'] ?? $order->delivery_instructions,
                 'status' => 'rescheduled',
             ]);
 
-            $this->recordStatusHistory('order', $order->id, $prevStatus, 'rescheduled', $user, $data['remarks'] ?? 'Delivery rescheduled to ' . $data['expected_delivery_date']);
+            $remarks = $data['remarks'] ?? $data['reason'] ?? ('Delivery rescheduled to ' . $data['expected_delivery_date']);
+            $this->recordStatusHistory('order', $order->id, $prevStatus, 'rescheduled', $user, $remarks);
 
             return $order->fresh(['items', 'customer', 'invoice', 'area']);
         });
@@ -752,6 +777,312 @@ class DeliveryService
 
             return $trip->fresh(['stops', 'vehicle', 'driver']);
         });
+    }
+
+    /**
+     * Cancel a trip, release vehicle/driver, and restore orders to scheduled or delivery_pending.
+     */
+    public function cancelTrip(DeliveryTrip $trip, string $reason, ?User $user = null): DeliveryTrip
+    {
+        return DB::transaction(function () use ($trip, $reason, $user) {
+            if (in_array($trip->status, ['completed', 'closed', 'cancelled'])) {
+                throw new RuntimeException("Cannot cancel trip #{$trip->trip_code}: It is already {$trip->status}.");
+            }
+
+            $prevStatus = $trip->status;
+
+            // 1. Update trip status
+            $trip->update([
+                'status' => 'cancelled',
+                'notes' => trim(($trip->notes ? $trip->notes . "\n" : '') . "Cancellation Reason: " . $reason),
+            ]);
+
+            // 2. Release Vehicle back to available (if not on another active trip)
+            if ($trip->vehicle_id) {
+                $hasOtherActive = DeliveryTrip::where('vehicle_id', $trip->vehicle_id)
+                    ->where('id', '!=', $trip->id)
+                    ->whereIn('status', ['vehicle_assigned', 'loading_in_progress', 'ready_for_dispatch', 'dispatched', 'in_transit'])
+                    ->exists();
+                if (!$hasOtherActive) {
+                    DeliveryVehicle::where('id', $trip->vehicle_id)->update(['status' => 'available']);
+                }
+            }
+
+            // 3. Release Driver back to available (if not on another active trip)
+            if ($trip->driver_id) {
+                $hasOtherActive = DeliveryTrip::where('driver_id', $trip->driver_id)
+                    ->where('id', '!=', $trip->id)
+                    ->whereIn('status', ['vehicle_assigned', 'loading_in_progress', 'ready_for_dispatch', 'dispatched', 'in_transit'])
+                    ->exists();
+                if (!$hasOtherActive) {
+                    DeliveryDriver::where('id', $trip->driver_id)->update(['status' => 'available']);
+                }
+            }
+
+            // 4. Release orders attached to this trip
+            $orders = DeliveryOrder::where('current_trip_id', $trip->id)->get();
+            foreach ($orders as $order) {
+                $orderPrev = $order->status;
+                if (!in_array($order->status, ['delivered', 'cancelled'])) {
+                    $newOrderStatus = $order->expected_delivery_date ? 'scheduled' : 'delivery_pending';
+                    $order->update([
+                        'current_trip_id' => null,
+                        'status' => $newOrderStatus,
+                    ]);
+                    $this->recordStatusHistory('order', $order->id, $orderPrev, $newOrderStatus, $user, "Unlinked due to cancellation of Trip #{$trip->trip_code}: {$reason}");
+                } else {
+                    $order->update(['current_trip_id' => null]);
+                }
+            }
+
+            // 5. Cancel trip stops
+            DeliveryTripStop::where('delivery_trip_id', $trip->id)
+                ->whereNotIn('status', ['delivered', 'cancelled'])
+                ->update(['status' => 'cancelled']);
+
+            // 6. Record trip status history
+            $this->recordStatusHistory('trip', $trip->id, $prevStatus, 'cancelled', $user, $reason);
+
+            return $trip->fresh(['stops', 'vehicle', 'driver']);
+        });
+    }
+
+    /**
+     * Reschedule trip departure date/time.
+     */
+    public function rescheduleTrip(DeliveryTrip $trip, array $data, ?User $user = null): DeliveryTrip
+    {
+        return DB::transaction(function () use ($trip, $data, $user) {
+            if (in_array($trip->status, ['completed', 'closed', 'cancelled'])) {
+                throw new RuntimeException("Cannot reschedule trip #{$trip->trip_code}: It is already {$trip->status}.");
+            }
+
+            $prevStatus = $trip->status;
+            $newPlannedDate = !empty($data['planned_date']) ? $data['planned_date'] : $trip->planned_date;
+            $newDeparture = !empty($data['planned_departure']) ? Carbon::parse($data['planned_departure']) : $trip->planned_departure;
+            $newReturn = !empty($data['expected_return']) ? Carbon::parse($data['expected_return']) : $trip->expected_return;
+
+            $trip->update([
+                'planned_date' => $newPlannedDate,
+                'planned_departure' => $newDeparture,
+                'expected_return' => $newReturn,
+                'notes' => trim(($trip->notes ? $trip->notes . "\n" : '') . "Rescheduled: " . ($data['remarks'] ?? 'New planned date: ' . $newPlannedDate)),
+            ]);
+
+            // Sync expected delivery date on all orders in this trip if requested
+            if (!empty($data['sync_order_dates'])) {
+                DeliveryOrder::where('current_trip_id', $trip->id)->update([
+                    'expected_delivery_date' => $newPlannedDate,
+                ]);
+            }
+
+            $this->recordStatusHistory('trip', $trip->id, $prevStatus, $trip->status, $user, $data['remarks'] ?? 'Trip rescheduled to ' . $newPlannedDate);
+
+            return $trip->fresh(['stops', 'vehicle', 'driver']);
+        });
+    }
+
+    /**
+     * Add an order as a stop to an existing trip in planning state.
+     */
+    public function addStopToTrip(DeliveryTrip $trip, int $deliveryOrderId, ?User $user = null): DeliveryTrip
+    {
+        return DB::transaction(function () use ($trip, $deliveryOrderId, $user) {
+            if (in_array($trip->status, ['dispatched', 'in_transit', 'completed', 'closed', 'cancelled'])) {
+                throw new RuntimeException("Cannot add stops to trip #{$trip->trip_code}: It is already {$trip->status}.");
+            }
+
+            $order = DeliveryOrder::with(['items.product', 'invoice'])->findOrFail($deliveryOrderId);
+            if ($order->current_trip_id && $order->current_trip_id !== $trip->id) {
+                throw new RuntimeException("Order #{$order->delivery_order_no} is already assigned to another trip.");
+            }
+
+            $existingStop = DeliveryTripStop::where('delivery_trip_id', $trip->id)
+                ->where('delivery_order_id', $order->id)
+                ->first();
+            if ($existingStop) {
+                throw new RuntimeException("Order #{$order->delivery_order_no} is already a stop on this trip.");
+            }
+
+            $maxSeq = (int) DeliveryTripStop::where('delivery_trip_id', $trip->id)->max('stop_sequence');
+            $newSeq = $maxSeq + 1;
+
+            DeliveryTripStop::create([
+                'delivery_trip_id' => $trip->id,
+                'delivery_order_id' => $order->id,
+                'invoice_id' => $order->invoice_id,
+                'stop_sequence' => $newSeq,
+                'customer_name' => $order->recipient_name,
+                'delivery_area' => $order->town,
+                'delivery_address' => $order->delivery_address,
+                'latitude' => $order->latitude,
+                'longitude' => $order->longitude,
+                'status' => 'scheduled',
+            ]);
+
+            // Add loading items for this order
+            foreach ($order->items as $item) {
+                DeliveryLoadingItem::create([
+                    'delivery_trip_id' => $trip->id,
+                    'delivery_order_id' => $order->id,
+                    'delivery_order_item_id' => $item->id,
+                    'product_id' => $item->product_id,
+                    'warehouse_id' => $item->source_warehouse_id ?: ($trip->source_warehouse_id ?: $this->getDefaultWarehouseId($trip->branch_id)),
+                    'planned_quantity' => $item->requested_quantity,
+                    'picked_quantity' => 0,
+                    'status' => 'pending',
+                ]);
+            }
+
+            $order->update([
+                'current_trip_id' => $trip->id,
+                'status' => 'assigned_to_trip',
+            ]);
+
+            // Recalculate trip totals
+            $allStops = DeliveryTripStop::where('delivery_trip_id', $trip->id)->count();
+            $totalQty = (float) DeliveryLoadingItem::where('delivery_trip_id', $trip->id)->sum('planned_quantity');
+            $trip->update([
+                'total_customers' => $allStops,
+                'total_quantity' => $totalQty,
+            ]);
+
+            $this->recordStatusHistory('trip', $trip->id, $trip->status, $trip->status, $user, "Added order #{$order->delivery_order_no} as Stop #{$newSeq}");
+
+            return $trip->fresh(['stops.order', 'loadingItems', 'vehicle', 'driver']);
+        });
+    }
+
+    /**
+     * Remove a stop from a trip in planning state.
+     */
+    public function removeStopFromTrip(DeliveryTrip $trip, int $stopId, ?User $user = null): DeliveryTrip
+    {
+        return DB::transaction(function () use ($trip, $stopId, $user) {
+            if (in_array($trip->status, ['dispatched', 'in_transit', 'completed', 'closed', 'cancelled'])) {
+                throw new RuntimeException("Cannot remove stops from trip #{$trip->trip_code}: It is already {$trip->status}.");
+            }
+
+            $stop = DeliveryTripStop::where('delivery_trip_id', $trip->id)->where('id', $stopId)->firstOrFail();
+            $orderId = $stop->delivery_order_id;
+
+            // Delete stop
+            $stop->delete();
+
+            // Delete loading items for this order on this trip
+            DeliveryLoadingItem::where('delivery_trip_id', $trip->id)
+                ->where('delivery_order_id', $orderId)
+                ->delete();
+
+            // Release order
+            $order = DeliveryOrder::find($orderId);
+            if ($order) {
+                $order->update([
+                    'current_trip_id' => null,
+                    'status' => $order->expected_delivery_date ? 'scheduled' : 'delivery_pending',
+                ]);
+            }
+
+            // Resequence remaining stops
+            $remaining = DeliveryTripStop::where('delivery_trip_id', $trip->id)->orderBy('stop_sequence')->get();
+            $seq = 1;
+            foreach ($remaining as $r) {
+                $r->update(['stop_sequence' => $seq++]);
+            }
+
+            // Recalculate trip totals
+            $totalQty = (float) DeliveryLoadingItem::where('delivery_trip_id', $trip->id)->sum('planned_quantity');
+            $trip->update([
+                'total_customers' => $remaining->count(),
+                'total_quantity' => $totalQty,
+            ]);
+
+            $this->recordStatusHistory('trip', $trip->id, $trip->status, $trip->status, $user, "Removed stop #{$stopId} from trip.");
+
+            return $trip->fresh(['stops.order', 'loadingItems', 'vehicle', 'driver']);
+        });
+    }
+
+    /**
+     * Generate complete driver trip manifest / delivery waybill.
+     */
+    public function getTripManifest(DeliveryTrip $trip): array
+    {
+        $trip->load([
+            'vehicle',
+            'driver',
+            'sourceWarehouse',
+            'company',
+            'branch',
+            'stops.order.items.product',
+            'stops.invoice.items',
+            'loadingItems.product',
+            'loadingItems.warehouse',
+        ]);
+
+        $manifestNo = 'MNF-' . $trip->trip_code;
+        $stopsData = [];
+
+        foreach ($trip->stops as $stop) {
+            $itemsList = [];
+            if ($stop->order && $stop->order->items) {
+                foreach ($stop->order->items as $item) {
+                    $itemsList[] = [
+                        'product_name' => $item->product?->name ?? "Product #{$item->product_id}",
+                        'product_sku' => $item->product?->sku ?? '—',
+                        'quantity' => (float) $item->requested_quantity,
+                        'unit' => $item->product?->unit ?? 'pcs',
+                    ];
+                }
+            }
+
+            $stopsData[] = [
+                'stop_id' => $stop->id,
+                'sequence' => $stop->stop_sequence,
+                'customer_name' => $stop->customer_name,
+                'recipient_phone' => $stop->order?->recipient_phone ?? '—',
+                'delivery_address' => $stop->delivery_address,
+                'delivery_area' => $stop->delivery_area,
+                'invoice_no' => $stop->invoice?->invoice_no ?? '—',
+                'invoice_total' => (float) ($stop->invoice?->total_amount ?? 0),
+                'status' => $stop->status,
+                'items' => $itemsList,
+            ];
+        }
+
+        return [
+            'manifest_no' => $manifestNo,
+            'trip_code' => $trip->trip_code,
+            'status' => $trip->status,
+            'planned_date' => $trip->planned_date,
+            'planned_departure' => $trip->planned_departure,
+            'vehicle' => [
+                'name' => $trip->vehicle?->name ?? 'Unassigned',
+                'registration_number' => $trip->vehicle?->registration_number ?? '—',
+                'type' => $trip->vehicle?->type ?? '—',
+            ],
+            'driver' => [
+                'name' => $trip->driver?->name ?? 'Unassigned',
+                'contact_number' => $trip->driver?->contact_number ?? '—',
+                'license_number' => $trip->driver?->license_number ?? '—',
+            ],
+            'warehouse' => [
+                'name' => $trip->sourceWarehouse?->name ?? 'Main Godown',
+                'code' => $trip->sourceWarehouse?->code ?? '—',
+            ],
+            'company' => [
+                'name' => $trip->company?->name ?? config('app.name', 'RaptorERP'),
+                'address' => $trip->company?->address ?? '',
+                'phone' => $trip->company?->phone ?? '',
+                'gst_number' => $trip->company?->gst_number ?? '',
+            ],
+            'odometer_start' => $trip->odometer_start,
+            'total_stops' => count($stopsData),
+            'total_quantity' => (float) $trip->total_quantity,
+            'stops' => $stopsData,
+            'notes' => $trip->notes,
+            'generated_at' => now()->toIso8601String(),
+        ];
     }
 
     /**

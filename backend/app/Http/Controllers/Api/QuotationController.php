@@ -14,6 +14,7 @@ use App\Models\Quotation;
 use App\Models\QuotationItem;
 use App\Models\StockMovement;
 use App\Models\Warehouse;
+use App\Services\TenantContext;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -53,12 +54,16 @@ class QuotationController extends Controller
             }
         }
 
-        // Company / Branch Filter
-        if ($companyId = $request->input('company_id')) {
-            $query->where('company_id', $companyId);
+        // Tenant scoping
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
         }
-        if ($branchId = $request->input('branch_id')) {
-            $query->where('branch_id', $branchId);
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
         }
 
         // Customer Filter
@@ -72,6 +77,17 @@ class QuotationController extends Controller
         }
         if ($toDate = $request->input('to_date')) {
             $query->where('quotation_date', '<=', $toDate);
+        }
+
+        if (!$fromDate && !$toDate) {
+            $fyParam = $request->input('financial_year') ?? $request->input('fy') ?? $request->header('X-Financial-Year');
+            if ($fyParam && strtolower(trim((string) $fyParam)) !== 'all' && strtolower(trim((string) $fyParam)) !== 'all time') {
+                $fyRange = \App\Services\FinancialYearService::getFinancialYearRange($fyParam);
+                if (!$fyRange['is_all']) {
+                    $query->where('quotation_date', '>=', $fyRange['start_date'])
+                          ->where('quotation_date', '<=', $fyRange['end_date']);
+                }
+            }
         }
 
         // Sorting
@@ -163,6 +179,8 @@ class QuotationController extends Controller
             'creator:id,name,email',
             'convertedInvoice',
         ])->findOrFail($id);
+
+        TenantContext::authorize($quotation);
 
         $quotation->is_expired = $quotation->is_expired;
 
@@ -353,6 +371,7 @@ class QuotationController extends Controller
     public function update(Request $request, int $id): JsonResponse
     {
         $quotation = Quotation::findOrFail($id);
+        TenantContext::authorize($quotation);
 
         if ($quotation->status === 'converted') {
             return response()->json([
@@ -560,6 +579,7 @@ class QuotationController extends Controller
     public function convert(Request $request, int $id): JsonResponse
     {
         $quotation = Quotation::with(['items', 'customer'])->findOrFail($id);
+        TenantContext::authorize($quotation);
 
         if ($quotation->status === 'converted' || $quotation->converted_invoice_id) {
             return response()->json([
@@ -760,6 +780,7 @@ class QuotationController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $quotation = Quotation::findOrFail($id);
+        TenantContext::authorize($quotation);
 
         if ($quotation->status === 'converted') {
             return response()->json([

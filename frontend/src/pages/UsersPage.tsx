@@ -180,6 +180,9 @@ export function UsersPage() {
   const { can, isAuthenticated, loadingUser } = usePagePermissions();
   const canView = can(PERMISSIONS.USERS_VIEW);
   const canBan = can(PERMISSIONS.USERS_BAN);
+  const canResetPassword = can(['users.password.reset', 'password.reset.users']);
+  const canManagePolicy = can(['users.password.manage', 'password.manage.users']);
+  const canViewPasswordAudit = can(['users.password.audit', 'password.view.audit']);
 
   const [users, setUsers] = useState<UserRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -195,6 +198,7 @@ export function UsersPage() {
   const [securityModalUserName, setSecurityModalUserName] = useState<string>('');
   const [banModalUser, setBanModalUser] = useState<UserRow | null>(null);
   const [banModalMode, setBanModalMode] = useState<'ban' | 'unban'>('ban');
+  const [passwordModalUser, setPasswordModalUser] = useState<UserRow | null>(null);
 
   const mountedRef = useRef(true);
   const requestIdRef = useRef(0);

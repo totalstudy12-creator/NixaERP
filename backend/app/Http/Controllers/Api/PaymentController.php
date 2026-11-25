@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Domain\Finance\Actions\RecordPaymentAction;
 use App\Http\Controllers\Controller;
 use App\Models\BankAccount;
 use App\Models\BankAccountTransaction;
 use App\Models\Payment;
 use App\Models\Invoice;
+use App\Services\TenantContext;
+use App\Services\IdempotencyService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -38,15 +41,18 @@ class PaymentController extends Controller
             $this->applyCustomerFilter($query, $customerId);
         }
 
-        /* ---------- Company / branch / invoice / direction ---------- */
-        $companyId = $request->input('company_id');
-        if ($companyId && $companyId !== 'all') {
-            $query->where('company_id', (int) $companyId);
+        /* ---------- Tenant scoping ---------- */
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            ($request->filled('company_id') && $request->input('company_id') !== 'all') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
         }
 
-        $branchId = $request->input('branch_id');
-        if ($branchId && $branchId !== 'all') {
-            $query->where('branch_id', (int) $branchId);
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
         }
 
         if ($request->filled('bank_account_id') && $request->input('bank_account_id') !== 'all') {
@@ -60,6 +66,23 @@ class PaymentController extends Controller
         $direction = $request->input('payment_direction');
         if ($direction && $direction !== 'all') {
             $query->where('payment_direction', $direction);
+        }
+
+        if ($request->filled('date_from')) {
+            $query->whereDate('transaction_date', '>=', $request->input('date_from'));
+        }
+        if ($request->filled('date_to')) {
+            $query->whereDate('transaction_date', '<=', $request->input('date_to'));
+        }
+        if (!$request->filled('date_from') && !$request->filled('date_to')) {
+            $fyParam = $request->input('financial_year') ?? $request->input('fy') ?? $request->header('X-Financial-Year');
+            if ($fyParam && strtolower(trim((string) $fyParam)) !== 'all' && strtolower(trim((string) $fyParam)) !== 'all time') {
+                $fyRange = \App\Services\FinancialYearService::getFinancialYearRange($fyParam);
+                if (!$fyRange['is_all']) {
+                    $query->whereDate('transaction_date', '>=', $fyRange['start_date'])
+                          ->whereDate('transaction_date', '<=', $fyRange['end_date']);
+                }
+            }
         }
 
         /* ---------- Deterministic ordering ---------- */
@@ -125,66 +148,22 @@ class PaymentController extends Controller
                 . '-' . now()->timestamp;
         }
 
-        return DB::transaction(function () use ($data) {
-            // Auto-resolve default bank or cash account if not explicitly specified
-            if (empty($data['bank_account_id']) && Schema::hasTable('bank_accounts')) {
-                $targetType = ($data['payment_method'] ?? '') === 'cash' ? 'cash_drawer' : 'bank';
-                $defaultAcc = BankAccount::where('company_id', $data['company_id'] ?? 1)
-                    ->where('account_type', $targetType)
-                    ->where('is_active', true)
-                    ->orderByDesc('is_default')
-                    ->first();
-                if ($defaultAcc) {
-                    $data['bank_account_id'] = $defaultAcc->id;
-                }
-            }
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null && empty($data['branch_id'])) {
+            $data['branch_id'] = $scopedBranchId;
+        }
 
-            $payment = Payment::create($data);
+        $idempotencyKey = $request->header('X-Idempotency-Key') ?? $request->input('idempotency_key');
 
-            if ($payment->invoice_id) {
-                $this->updateInvoiceStatus((int) $payment->invoice_id);
-            }
-
-            // Sync with Bank Account & Ledger
-            if (!empty($payment->bank_account_id) && Schema::hasTable('bank_accounts')) {
-                $account = BankAccount::lockForUpdate()->find($payment->bank_account_id);
-                if ($account) {
-                    $amount = (float) $payment->amount;
-                    if ($payment->payment_direction === 'inward') {
-                        $account->current_balance += $amount;
-                    } else {
-                        $account->current_balance -= $amount;
-                    }
-                    $account->save();
-
-                    BankAccountTransaction::create([
-                        'company_id' => $account->company_id,
-                        'branch_id' => $payment->branch_id ?: $account->branch_id,
-                        'bank_account_id' => $account->id,
-                        'transaction_type' => $payment->payment_direction === 'inward' ? 'payment_in' : 'payment_out',
-                        'amount' => $amount,
-                        'running_balance' => $account->current_balance,
-                        'transaction_date' => $payment->transaction_date ?: now()->toDateString(),
-                        'reference_no' => $payment->reference_no,
-                        'description' => "Payment #{$payment->id} ({$payment->payment_method}): " . ($payment->remarks ?: 'Invoice payment'),
-                        'payment_id' => $payment->id,
-                        'counterparty' => $payment->bank_name ?: 'Customer/Supplier',
-                        'status' => $payment->status === 'reconciled' ? 'reconciled' : 'cleared',
-                        'created_by' => auth()->id(),
-                    ]);
-                }
-            }
-
-            
-            // Automatic integration: Sync with physical Cash Drawer if payment_method is cash
-            try {
-                if (strtolower((string) $payment->payment_method) === 'cash') {
-                    app(\App\Services\CashDrawerService::class)->syncPayment($payment, request()->input('cash_drawer_id'));
-                }
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('CashDrawer sync warning: ' . $e->getMessage());
-            }
-            return $payment->load(['company', 'invoice', 'branch', 'bankAccount']);
+        return IdempotencyService::run($idempotencyKey, 'payments.store', function () use ($data, $request) {
+            $action = app(RecordPaymentAction::class);
+            return $action->execute($data, $request->input('cash_drawer_id'));
         });
     }
 
@@ -194,16 +173,8 @@ class PaymentController extends Controller
 
     public function show(Payment $payment)
     {
-        
-            // Automatic integration: Sync with physical Cash Drawer if payment_method is cash
-            try {
-                if (strtolower((string) $payment->payment_method) === 'cash') {
-                    app(\App\Services\CashDrawerService::class)->syncPayment($payment, request()->input('cash_drawer_id'));
-                }
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('CashDrawer sync warning: ' . $e->getMessage());
-            }
-            return $payment->load(['company', 'invoice', 'branch', 'bankAccount']);
+        TenantContext::authorize($payment);
+        return $payment->load(['company', 'invoice', 'branch', 'bankAccount']);
     }
 
     /* ==================================================================
@@ -212,6 +183,14 @@ class PaymentController extends Controller
 
     public function update(Request $request, Payment $payment)
     {
+        TenantContext::authorize($payment);
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            $request->filled('branch_id') ? (int) $request->input('branch_id') : null
+        );
+        if ($scopedCompanyId !== null) {
+            $request->merge(['company_id' => $scopedCompanyId]);
+        }
         $data = $request->validate([
             'company_id'        => ['nullable', $this->activeExists('companies')],
             'branch_id'         => ['nullable', $this->activeExistsForCompany($request)],
@@ -323,8 +302,19 @@ class PaymentController extends Controller
 
     public function destroy(Payment $payment)
     {
+        TenantContext::authorize($payment);
+
         return DB::transaction(function () use ($payment) {
             $invoiceId = $payment->invoice_id;
+
+            // Revert physical cash drawer if cash payment
+            if (strtolower((string) $payment->payment_method) === 'cash') {
+                try {
+                    app(\App\Services\CashDrawerService::class)->syncPayment($payment, null, true);
+                } catch (\Throwable $e) {
+                    Log::warning('CashDrawer reversal warning on payment delete: ' . $e->getMessage());
+                }
+            }
 
             // Revert account balance
             if ($payment->bank_account_id && Schema::hasTable('bank_accounts')) {

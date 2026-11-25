@@ -10,7 +10,14 @@ import {
   Shield,
   User,
   X,
+  Eye,
+  EyeOff,
+  KeyRound,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
+import { PasswordStrengthMeter, computePasswordCriteria } from '../components/PasswordStrengthMeter';
 
 import { apiClient } from '../api';
 import { useAuthStore } from '../store/auth';
@@ -173,6 +180,22 @@ export function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(false);
+
+  /* -------------------- Change Password State -------------------- */
+  const [showPasswordForm, setShowPasswordForm] = useState<boolean>(() => Boolean((user as any)?.must_change_password));
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [passwordSubmitting, setPasswordSubmitting] = useState(false);
+  const [passwordSuccessMsg, setPasswordSuccessMsg] = useState<string | null>(null);
+  const [passwordErrorMsg, setPasswordErrorMsg] = useState<string | null>(null);
+
+  const { isValid: isPasswordValid } = useMemo(() => {
+    return computePasswordCriteria(newPassword, currentPassword, confirmPassword);
+  }, [newPassword, currentPassword, confirmPassword]);
 
   const [form, setForm] = useState<ProfileForm>(() => normalizeProfile(user));
   const [originalForm, setOriginalForm] = useState<ProfileForm>(() => normalizeProfile(user));
@@ -396,16 +419,70 @@ export function ProfilePage() {
     setEditing(true);
   }, [canEdit, showError]);
 
-  const handleChangePassword = useCallback(() => {
+  const handleChangePassword = useCallback(async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!canChangePassword) {
       showError('Permission Denied', 'You are not allowed to change your password.');
       return;
     }
-    showError(
-      'Password change',
-      'Connect this button to your authenticated change-password endpoint.',
-    );
-  }, [canChangePassword, showError]);
+
+    if (!currentPassword) {
+      setPasswordErrorMsg('Please enter your current password.');
+      return;
+    }
+
+    if (!newPassword) {
+      setPasswordErrorMsg('Please enter your new password.');
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      setPasswordErrorMsg('New password and confirmation do not match.');
+      return;
+    }
+
+    if (!isPasswordValid) {
+      setPasswordErrorMsg('Password does not satisfy the security policy requirements.');
+      return;
+    }
+
+    try {
+      setPasswordSubmitting(true);
+      setPasswordErrorMsg(null);
+      setPasswordSuccessMsg(null);
+
+      const res = await apiClient.changePassword({
+        current_password: currentPassword,
+        password: newPassword,
+        password_confirmation: confirmPassword,
+      });
+
+      if (res?.data?.token) {
+        useAuthStore.getState().setToken(res.data.token);
+      }
+
+      if (user) {
+        useAuthStore.getState().setUser({
+          ...user,
+          must_change_password: false,
+        } as any);
+      }
+
+      showSuccess('Password Updated', res?.message || 'Your password was changed successfully. Other active sessions were invalidated.');
+      setPasswordSuccessMsg('Password changed successfully. Your other active sessions have been invalidated.');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowPasswordForm(false);
+      audit('User changed password successfully');
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message || 'Failed to change password.';
+      setPasswordErrorMsg(msg);
+      showError('Password Change Failed', msg);
+    } finally {
+      setPasswordSubmitting(false);
+    }
+  }, [canChangePassword, currentPassword, newPassword, confirmPassword, isPasswordValid, user, showSuccess, showError, audit]);
 
   /* -------------------- Access denied -------------------- */
   if (!canView) {
@@ -703,30 +780,193 @@ export function ProfilePage() {
             </Card>
 
             <Card className="border-slate-200 shadow-sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-base">
-                  <LockKeyhole className="h-5 w-5 text-slate-700" />
-                  Security
-                </CardTitle>
+              <CardHeader className="pb-3">
+                <div className="flex items-center justify-between">
+                  <CardTitle className="flex items-center gap-2 text-base font-semibold text-slate-800">
+                    <KeyRound className="h-5 w-5 text-indigo-600" />
+                    Security & Password
+                  </CardTitle>
+                  {(user as any)?.must_change_password && (
+                    <Badge variant="destructive" className="text-xs">
+                      Required
+                    </Badge>
+                  )}
+                </div>
               </CardHeader>
 
-              <CardContent>
-                <p className="text-sm text-slate-500">
-                  Password changes should use your authenticated change-password API flow.
-                </p>
+              <CardContent className="space-y-4">
+                {(user as any)?.must_change_password && (
+                  <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                    <div>
+                      <p className="font-semibold">Action Required</p>
+                      <p>Your administrator requires you to set a new password before proceeding.</p>
+                    </div>
+                  </div>
+                )}
 
-                <Separator className="my-4" />
+                {passwordSuccessMsg && (
+                  <div className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                    <span>{passwordSuccessMsg}</span>
+                  </div>
+                )}
 
-                <Button
-                  variant="outline"
-                  className="w-full"
-                  type="button"
-                  disabled={!canChangePassword}
-                  onClick={handleChangePassword}
-                >
-                  <LockKeyhole className="mr-2 h-4 w-4" />
-                  Change password
-                </Button>
+                {passwordErrorMsg && (
+                  <div className="flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 mt-0.5" />
+                    <span>{passwordErrorMsg}</span>
+                  </div>
+                )}
+
+                {!showPasswordForm ? (
+                  <div>
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      Keep your account secure with a strong password. Changing your password will log out all other active sessions and devices.
+                    </p>
+                    <Separator className="my-3" />
+                    <Button
+                      variant="outline"
+                      className="w-full text-slate-700 hover:bg-slate-50"
+                      type="button"
+                      disabled={!canChangePassword}
+                      onClick={() => setShowPasswordForm(true)}
+                    >
+                      <LockKeyhole className="mr-2 h-4 w-4 text-slate-500" />
+                      Change Password
+                    </Button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleChangePassword} className="space-y-3.5 pt-1">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        Current Password <span className="text-rose-500">*</span>
+                      </label>
+                      <div className="relative">
+                        <Input
+                          type={showCurrentPassword ? 'text' : 'password'}
+                          value={currentPassword}
+                          onChange={(e) => setCurrentPassword(e.target.value)}
+                          placeholder="Enter current password"
+                          disabled={passwordSubmitting}
+                          autoComplete="current-password"
+                          className="pr-9 text-xs"
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowCurrentPassword(!showCurrentPassword)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          tabIndex={-1}
+                        >
+                          {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        New Password <span className="text-rose-500">*</span>
+                      </label>
+                      <div className="relative">
+                        <Input
+                          type={showNewPassword ? 'text' : 'password'}
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          placeholder="Min 12 chars, upper/lower/num/sym"
+                          disabled={passwordSubmitting}
+                          autoComplete="new-password"
+                          className="pr-9 text-xs"
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewPassword(!showNewPassword)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          tabIndex={-1}
+                        >
+                          {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <PasswordStrengthMeter
+                      password={newPassword}
+                      currentPassword={currentPassword}
+                      confirmPassword={confirmPassword}
+                    />
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-700">
+                        Confirm New Password <span className="text-rose-500">*</span>
+                      </label>
+                      <div className="relative">
+                        <Input
+                          type={showConfirmPassword ? 'text' : 'password'}
+                          value={confirmPassword}
+                          onChange={(e) => setConfirmPassword(e.target.value)}
+                          placeholder="Repeat new password"
+                          disabled={passwordSubmitting}
+                          autoComplete="new-password"
+                          className="pr-9 text-xs"
+                          required
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          tabIndex={-1}
+                        >
+                          {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
+                      {confirmPassword && newPassword !== confirmPassword && (
+                        <p className="mt-1 text-[11px] text-rose-500">Passwords do not match.</p>
+                      )}
+                    </div>
+
+                    <div className="pt-2 flex items-center gap-2">
+                      <Button
+                        type="submit"
+                        disabled={passwordSubmitting || !isPasswordValid || !currentPassword}
+                        className="flex-1 bg-slate-900 text-white hover:bg-slate-800 text-xs h-9"
+                      >
+                        {passwordSubmitting ? (
+                          <>
+                            <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                            Updating...
+                          </>
+                        ) : (
+                          <>
+                            <Save className="mr-1.5 h-3.5 w-3.5" />
+                            Update Password
+                          </>
+                        )}
+                      </Button>
+                      {!(user as any)?.must_change_password && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          disabled={passwordSubmitting}
+                          onClick={() => {
+                            setShowPasswordForm(false);
+                            setCurrentPassword('');
+                            setNewPassword('');
+                            setConfirmPassword('');
+                            setPasswordErrorMsg(null);
+                          }}
+                          className="text-xs h-9 text-slate-500"
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                    </div>
+
+                    <p className="text-[11px] text-slate-400 leading-tight pt-1">
+                      Note: Updating password invalidates all other active sessions and login tokens.
+                    </p>
+                  </form>
+                )}
               </CardContent>
             </Card>
 

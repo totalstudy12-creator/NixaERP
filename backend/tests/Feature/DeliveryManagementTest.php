@@ -602,4 +602,182 @@ class DeliveryManagementTest extends TestCase
         $this->assertStringContainsString("'-MinusTown", $csvContent);
         $this->assertStringContainsString("'=cmd|/c calc!A0", $csvContent);
     }
+
+    public function test_reschedule_delivery_order(): void
+    {
+        $service = app(DeliveryService::class);
+        $order = $service->createOrUpdateDeliveryOrder($this->invoiceA, [
+            'expected_delivery_date' => now()->addDays(1)->toDateString(),
+        ], $this->adminUser);
+
+        $newDate = now()->addDays(5)->toDateString();
+        $response = $this->actingAsWithPermissions($this->adminUser, ['delivery.orders.reschedule'])
+            ->postJson("/api/deliveries/orders/{$order->id}/reschedule", [
+                'expected_delivery_date' => $newDate,
+                'expected_delivery_time' => '02:00 PM - 05:00 PM',
+                'priority' => 'high',
+                'reason' => 'Customer requested next week delivery',
+                'remarks' => 'Call customer 1 hour before arrival',
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('data.status', 'rescheduled');
+
+        $this->assertEquals($newDate, \Illuminate\Support\Carbon::parse($response->json('data.expected_delivery_date'))->setTimezone(config('app.timezone', 'Asia/Kolkata'))->toDateString());
+
+        $this->assertDatabaseHas('delivery_orders', [
+            'id' => $order->id,
+            'status' => 'rescheduled',
+        ]);
+        $this->assertEquals($newDate, \Illuminate\Support\Carbon::parse($order->fresh()->expected_delivery_date)->toDateString());
+
+        $this->assertDatabaseHas('delivery_status_histories', [
+            'model_type' => 'order',
+            'model_id' => $order->id,
+            'new_status' => 'rescheduled',
+        ]);
+    }
+
+    public function test_cancel_trip_releases_fleet_and_orders(): void
+    {
+        $service = app(DeliveryService::class);
+        $orderA = $service->createOrUpdateDeliveryOrder($this->invoiceA, ['expected_delivery_date' => now()->toDateString()], $this->adminUser);
+        $orderB = $service->createOrUpdateDeliveryOrder($this->invoiceB, ['expected_delivery_date' => now()->toDateString()], $this->adminUser);
+
+        $vehicle = DeliveryVehicle::create([
+            'company_id' => $this->company->id,
+            'vehicle_code' => 'VEH-9999',
+            'name' => 'Eicher Pro 2049',
+            'registration_number' => 'BR-01-GA-9999',
+            'type' => 'truck',
+            'max_capacity' => 3000,
+            'capacity_unit' => 'kg',
+            'status' => 'assigned',
+        ]);
+
+        $driver = DeliveryDriver::create([
+            'company_id' => $this->company->id,
+            'name' => 'Rajesh Kumar',
+            'contact_number' => '9876543210',
+            'status' => 'assigned',
+        ]);
+
+        $trip = $service->createTrip([
+            'delivery_order_ids' => [$orderA->id, $orderB->id],
+            'vehicle_id' => $vehicle->id,
+            'driver_id' => $driver->id,
+            'planned_date' => now()->toDateString(),
+        ], $this->adminUser);
+
+        $this->assertEquals('vehicle_assigned', $trip->status);
+        $this->assertEquals($trip->id, $orderA->fresh()->current_trip_id);
+
+        $response = $this->actingAsWithPermissions($this->adminUser, ['delivery.trips.cancel'])
+            ->postJson("/api/deliveries/trips/{$trip->id}/cancel", [
+                'reason' => 'Severe flood warning on national highway',
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('data.status', 'cancelled');
+
+        $this->assertEquals('cancelled', $trip->fresh()->status);
+        $this->assertEquals('available', $vehicle->fresh()->status);
+        $this->assertEquals('available', $driver->fresh()->status);
+
+        $freshOrderA = $orderA->fresh();
+        $this->assertNull($freshOrderA->current_trip_id);
+        $this->assertEquals('scheduled', $freshOrderA->status);
+
+        $this->assertDatabaseHas('delivery_status_histories', [
+            'model_type' => 'trip',
+            'model_id' => $trip->id,
+            'new_status' => 'cancelled',
+        ]);
+    }
+
+    public function test_reschedule_trip(): void
+    {
+        $service = app(DeliveryService::class);
+        $order = $service->createOrUpdateDeliveryOrder($this->invoiceA, ['expected_delivery_date' => now()->toDateString()], $this->adminUser);
+
+        $trip = $service->createTrip([
+            'delivery_order_ids' => [$order->id],
+            'planned_date' => now()->toDateString(),
+        ], $this->adminUser);
+
+        $postponedDate = now()->addDays(3)->toDateString();
+        $response = $this->actingAsWithPermissions($this->adminUser, ['delivery.trips.update'])
+            ->postJson("/api/deliveries/trips/{$trip->id}/reschedule", [
+                'planned_date' => $postponedDate,
+                'sync_order_dates' => true,
+                'remarks' => 'Postponed due to road maintenance',
+            ]);
+
+        $response->assertStatus(200)
+            ->assertJsonPath('status', 'success');
+
+        $this->assertEquals($postponedDate, \Illuminate\Support\Carbon::parse($trip->fresh()->planned_date)->toDateString());
+        $this->assertEquals($postponedDate, \Illuminate\Support\Carbon::parse($order->fresh()->expected_delivery_date)->toDateString());
+    }
+
+    public function test_add_and_remove_stop_on_planning_trip(): void
+    {
+        $service = app(DeliveryService::class);
+        $orderA = $service->createOrUpdateDeliveryOrder($this->invoiceA, ['expected_delivery_date' => now()->toDateString()], $this->adminUser);
+        $orderB = $service->createOrUpdateDeliveryOrder($this->invoiceB, ['expected_delivery_date' => now()->toDateString()], $this->adminUser);
+
+        $trip = $service->createTrip([
+            'delivery_order_ids' => [$orderA->id],
+            'planned_date' => now()->toDateString(),
+        ], $this->adminUser);
+
+        $this->assertEquals(1, $trip->fresh()->total_customers);
+
+        // Add Stop
+        $addRes = $this->actingAsWithPermissions($this->adminUser, ['delivery.routes.manage'])
+            ->postJson("/api/deliveries/trips/{$trip->id}/add-stop", [
+                'delivery_order_id' => $orderB->id,
+            ]);
+        $addRes->assertStatus(200);
+        $this->assertEquals(2, $trip->fresh()->total_customers);
+
+        $stopB = $trip->fresh(['stops'])->stops->where('delivery_order_id', $orderB->id)->first();
+        $this->assertNotNull($stopB);
+
+        // Remove Stop
+        $delRes = $this->actingAsWithPermissions($this->adminUser, ['delivery.routes.manage'])
+            ->deleteJson("/api/deliveries/trips/{$trip->id}/stops/{$stopB->id}");
+        $delRes->assertStatus(200);
+        $this->assertEquals(1, $trip->fresh()->total_customers);
+        $this->assertNull($orderB->fresh()->current_trip_id);
+    }
+
+    public function test_trip_manifest_generation(): void
+    {
+        $service = app(DeliveryService::class);
+        $order = $service->createOrUpdateDeliveryOrder($this->invoiceA, ['expected_delivery_date' => now()->toDateString()], $this->adminUser);
+        $trip = $service->createTrip([
+            'delivery_order_ids' => [$order->id],
+            'planned_date' => now()->toDateString(),
+        ], $this->adminUser);
+
+        $response = $this->actingAsWithPermissions($this->adminUser, ['delivery.trips.view'])
+            ->getJson("/api/deliveries/trips/{$trip->id}/manifest");
+
+        $response->assertStatus(200)
+            ->assertJsonPath('status', 'success')
+            ->assertJsonStructure([
+                'data' => [
+                    'manifest_no',
+                    'trip_code',
+                    'vehicle',
+                    'driver',
+                    'warehouse',
+                    'company',
+                    'stops',
+                ],
+            ]);
+    }
 }

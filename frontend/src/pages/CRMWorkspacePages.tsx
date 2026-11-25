@@ -33,6 +33,8 @@ import {
 import { apiClient } from '../api';
 import { useAuthStore } from '../store/auth';
 import BulkQuotationPrint from '../components/BulkQuotationPrint';
+import { StateDistrictSelect } from '../components/StateDistrictSelect';
+import { DEFAULT_STATE, DEFAULT_DISTRICT } from '../data/indiaLocations';
 
 /* ============================================================
  * FORMATTERS / VALIDATORS
@@ -1450,8 +1452,8 @@ const emptyLeadForm = () => ({
   stage: 'new' as LeadStageKey,
   priority: 'medium',
   expected_value: '',
-  city: '',
-  state: '',
+  city: DEFAULT_DISTRICT,
+  state: DEFAULT_STATE,
   address: '',
   notes: '',
   next_follow_up: '',
@@ -2209,22 +2211,15 @@ export function LeadsPage() {
                     className="w-full rounded-xl border border-slate-200 p-2 text-xs focus:border-indigo-500 focus:outline-none"
                   />
                 </Field>
-                <Field label="City">
-                  <input
-                    value={leadForm.city}
-                    onChange={(e) => setLeadForm({ ...leadForm, city: e.target.value })}
-                    placeholder="City / District"
-                    className={inputCls}
-                  />
-                </Field>
-                <Field label="State">
-                  <input
-                    value={leadForm.state}
-                    onChange={(e) => setLeadForm({ ...leadForm, state: e.target.value })}
-                    placeholder="State"
-                    className={inputCls}
-                  />
-                </Field>
+                <StateDistrictSelect
+                  layout="contents"
+                  stateValue={leadForm.state}
+                  districtValue={leadForm.city}
+                  onStateChange={(v) => setLeadForm((prev) => ({ ...prev, state: v }))}
+                  onDistrictChange={(v) => setLeadForm((prev) => ({ ...prev, city: v }))}
+                  stateLabel="State"
+                  districtLabel="City / District"
+                />
               </div>
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-6 py-3.5">
@@ -2416,8 +2411,8 @@ const emptyContactForm = () => ({
   gstin: '',
   pan: '',
   billing_address: '',
-  city: '',
-  state: '',
+  city: DEFAULT_DISTRICT,
+  state: DEFAULT_STATE,
   pincode: '',
   notes: '',
 });
@@ -2851,20 +2846,15 @@ export function ContactsPage() {
                     className={inputCls}
                   />
                 </Field>
-                <Field label="City">
-                  <input
-                    value={form.city}
-                    onChange={(e) => setForm({ ...form, city: e.target.value })}
-                    className={inputCls}
-                  />
-                </Field>
-                <Field label="State">
-                  <input
-                    value={form.state}
-                    onChange={(e) => setForm({ ...form, state: e.target.value })}
-                    className={inputCls}
-                  />
-                </Field>
+                <StateDistrictSelect
+                  layout="contents"
+                  stateValue={form.state}
+                  districtValue={form.city}
+                  onStateChange={(v) => setForm((prev) => ({ ...prev, state: v }))}
+                  onDistrictChange={(v) => setForm((prev) => ({ ...prev, city: v }))}
+                  stateLabel="State"
+                  districtLabel="City / District"
+                />
                 <Field label="Assigned Branch" className="sm:col-span-2">
                   <select
                     value={form.branch_id}
