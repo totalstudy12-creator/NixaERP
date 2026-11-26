@@ -1,8 +1,10 @@
+// src/components/AppLayout.tsx
 import { useState, useEffect, Suspense, lazy } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, Link } from 'react-router-dom';
 import clsx from 'clsx';
 import { Navbar } from './Navbar';
 import { Sidebar } from './Sidebar';
+import { OfflineModal } from './OfflineModal';
 
 const FloatingVoiceAgent = lazy(() =>
   import('./FloatingVoiceAgent').then((m) => ({ default: m.FloatingVoiceAgent }))
@@ -24,19 +26,23 @@ export function AppLayout() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
+    <div className="min-h-screen bg-slate-50 text-slate-900 antialiased flex flex-col">
+      {/* Fixed Top Navigation Header */}
       <Navbar onMenuClick={() => setSidebarOpen((open) => !open)} />
 
-      <div className="flex min-h-[calc(100vh-4rem)]">
+      {/* Main Content + Sidebar Layout Wrapper */}
+      <div className="flex flex-1 relative pt-16 min-h-screen">
+        {/* Responsive RBAC Navigation Sidebar */}
         <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
-        <main
+        {/* Dynamic Content + Footer Column */}
+        <div
           className={clsx(
-            'flex-1 overflow-y-auto px-4 py-4 lg:px-10 lg:py-8 scrollbar-hide',
-            sidebarOpen ? 'md:ml-72' : 'md:ml-0'
+            'flex flex-1 flex-col transition-all duration-300 min-w-0 w-full',
+            sidebarOpen ? 'md:pl-72' : 'md:pl-0'
           )}
         >
-          <div className="mx-auto w-full max-w-[1600px]">
+          <main className="flex-1 w-full min-w-0">
             <Suspense
               fallback={
                 <div className="flex min-h-[400px] items-center justify-center">
@@ -46,15 +52,43 @@ export function AppLayout() {
             >
               <Outlet />
             </Suspense>
-          </div>
-        </main>
+          </main>
+
+          {/* Redesigned Modern Footer */}
+          <footer className="mt-auto border-t border-slate-200/90 bg-white/90 backdrop-blur-md px-4 py-3.5 text-xs text-slate-600 sm:px-8">
+            <div className="mx-auto flex max-w-[1900px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-center sm:text-left">
+              <div className="flex items-center justify-center sm:justify-start gap-2">
+                <span className="font-bold text-slate-800">RaptorERP</span>
+                <span className="text-slate-400">·</span>
+                <span className="text-slate-600">Enterprise Operating System © 2026</span>
+              </div>
+
+              <div className="flex items-center justify-center sm:justify-end gap-4 text-[11px] text-slate-500">
+                <div className="flex items-center gap-1.5">
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                  </span>
+                  <span className="font-medium text-emerald-700">API Online</span>
+                </div>
+                <span className="text-slate-300">|</span>
+                <Link to="/system/audit-monitoring" className="hover:text-indigo-600 transition">
+                  Telemetry & Health
+                </Link>
+                <span className="text-slate-300">|</span>
+                <Link to="/settings" className="hover:text-indigo-600 transition">
+                  Settings
+                </Link>
+                <span className="text-slate-300">|</span>
+                <span className="font-mono text-slate-400">v2.4.0</span>
+              </div>
+            </div>
+          </footer>
+        </div>
       </div>
 
-      <footer className="border-t border-slate-200 bg-white px-4 py-4 text-sm text-slate-600 sm:px-6">
-        <div className="mx-auto flex max-w-[1600px] flex-col gap-3 text-center md:flex-row md:justify-between md:text-left">
-          <p>© 2026 Business OS. ERP dashboard, order, payment, catalog, attendance and payroll management.</p>
-        </div>
-      </footer>
+      {/* Global No-Internet Detection Modal */}
+      <OfflineModal />
 
       {!isAiAssistantPage && (
         <Suspense fallback={null}>
@@ -64,3 +98,5 @@ export function AppLayout() {
     </div>
   );
 }
+
+export default AppLayout;

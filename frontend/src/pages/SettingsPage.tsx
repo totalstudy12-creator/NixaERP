@@ -6,6 +6,8 @@ import {
   useState,
   useCallback,
 } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { ScheduledJobsPage } from './ScheduledJobsPage';
 import {
   FiSave,
   FiRefreshCw,
@@ -436,6 +438,7 @@ export function SettingsPage() {
   const canApiView        = can(PERMISSIONS.API_VIEW);
   const canMcpManage      = can(PERMISSIONS.MCP_MANAGE);
   const canSecurityView   = can(PERMISSIONS.SECURITY_VIEW);
+  const canViewScheduledJobs = can('system.scheduled_jobs.view') || can('system.monitoring.view') || canViewSettings;
   const canViewChannelProviders = can(['notifications.providers', 'notifications.view']);
   const canViewWhatsAppProvider = can(['notifications.whatsapp.view', 'notifications.providers']);
   const canViewProviders  = canViewChannelProviders || canViewWhatsAppProvider;
@@ -446,6 +449,7 @@ export function SettingsPage() {
   // General settings state
   // ---------------------------------------------------------------------------
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [settings, setSettings] = useState<SettingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<Record<string, boolean>>({});
@@ -455,7 +459,16 @@ export function SettingsPage() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showAuthToken, setShowAuthToken] = useState(false);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('settings');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    if (tab === 'scheduled-jobs' || tab === 'cron' || tab === 'operations') return 'operations';
+    return (tab as ActiveTab) || 'settings';
+  });
+
+  const switchTab = (tab: ActiveTab) => {
+    setActiveTab(tab);
+    setSearchParams(tab === 'settings' ? {} : { tab });
+  };
   const [notificationProviders, setNotificationProviders] = useState<Record<string, NotificationProviderStatus>>({});
   const [whatsappConnection, setWhatsappConnection] = useState<WhatsAppConnectionStatus | null>(null);
   const [whatsappQr, setWhatsappQr] = useState<string | null>(null);
@@ -1212,10 +1225,19 @@ export function SettingsPage() {
     if (canAiView) tabs.push('ai');
     if (canApiView) tabs.push('api');
     if (canSecurityView) tabs.push('security');
-    if (canViewSettings) tabs.push('operations');
+    if (canViewSettings || canViewScheduledJobs) tabs.push('operations');
     if (canViewProviders) tabs.push('providers');
     return tabs;
-  }, [canViewSettings, canPrinterView, canAiView, canApiView, canSecurityView, canViewProviders]);
+  }, [canViewSettings, canPrinterView, canAiView, canApiView, canSecurityView, canViewScheduledJobs, canViewProviders]);
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    if (tabParam === 'scheduled-jobs' || tabParam === 'cron' || tabParam === 'operations') {
+      setActiveTab('operations');
+    } else if (tabParam && availableTabs.includes(tabParam as ActiveTab)) {
+      setActiveTab(tabParam as ActiveTab);
+    }
+  }, [searchParams, availableTabs]);
 
   useEffect(() => {
     if (availableTabs.length === 0) return;
@@ -1772,7 +1794,7 @@ export function SettingsPage() {
   // ---------------------------------------------------------------------------
 
   return (
-    <div className="min-h-screen bg-[#f5f7fb] p-4 text-slate-800 md:p-7">
+    <div className="min-h-full bg-[#f5f7fb] p-3 text-slate-800 sm:p-4 lg:p-6 mx-auto w-full max-w-[1900px]">
       {/* Header */}
       <div className="mb-6 flex flex-col justify-between gap-5 rounded-3xl bg-slate-950 px-5 py-6 shadow-xl shadow-slate-300/50 sm:flex-row sm:items-center md:px-8 md:py-7">
         <div>
@@ -1938,12 +1960,12 @@ export function SettingsPage() {
         {availableTabs.includes('operations') && (
           <button
             type="button"
-            onClick={() => setActiveTab('operations')}
+            onClick={() => switchTab('operations')}
             className={`rounded-xl px-4 py-2 text-sm font-medium transition ${activeTab === 'operations' ? 'bg-slate-900 text-white shadow-lg' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
-            title="View scheduled Laravel tasks and the server scheduler setup instructions."
+            title="View scheduled tasks, live execution telemetry, queue worker health, and cPanel cron setup."
           >
             <FiClock className="mr-1 inline" size={14} />
-            Operations &amp; Cron
+            Scheduled Jobs &amp; Cron
           </button>
         )}
       </div>
@@ -2861,31 +2883,8 @@ export function SettingsPage() {
       )}
 
       {activeTab === 'operations' && (
-        <div className="space-y-5">
-          <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
-            <h2 className="flex items-center gap-2 text-lg font-bold text-slate-800"><FiClock className="text-blue-600" /> Scheduled jobs</h2>
-            <p className="mt-1 text-sm text-slate-600">This list is discovered from Laravel's registered schedule. A healthy listing means the job is configured; the server scheduler still needs to invoke Laravel every minute.</p>
-            <ol className="mt-3 list-inside list-decimal space-y-1 text-sm text-slate-700">
-              <li>For Linux, add <code className="rounded bg-white px-1">* * * * * cd /path/to/backend &amp;&amp; php artisan schedule:run &gt;&gt; /dev/null 2&gt;&amp;1</code> to the web user crontab.</li>
-              <li>For Windows/XAMPP, create a Task Scheduler task that runs every minute: <code className="rounded bg-white px-1">php artisan schedule:run</code> with the backend folder as its working directory.</li>
-              <li>Keep the task enabled and confirm the PHP executable and backend path match this installation.</li>
-            </ol>
-            <div className="mt-3 flex flex-wrap gap-2 text-xs text-blue-900">
-              <span className="rounded-full bg-white px-3 py-1">Attendance absence marking: daily 00:30</span>
-              <span className="rounded-full bg-white px-3 py-1">Device offline check: every 15 minutes</span>
-              <span className="rounded-full bg-white px-3 py-1">Expired 2FA challenge cleanup: daily</span>
-            </div>
-          </div>
-          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div><h3 className="font-semibold text-slate-800">Registered Laravel schedules</h3><p className="text-xs text-slate-500">Review each discovered command and schedule expression.</p></div>
-              <button type="button" onClick={() => void loadCronTasks()} disabled={cronLoading} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium hover:bg-slate-50 disabled:opacity-60">{cronLoading ? 'Refreshing…' : 'Refresh jobs'}</button>
-            </div>
-            {cronError ? <p className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{cronError}</p> : cronLoading ? <p className="text-sm text-slate-500">Loading scheduled jobs…</p> : cronTasks.length === 0 ? <p className="text-sm text-slate-500">No Laravel schedules were discovered.</p> : (
-              <div className="space-y-3">{cronTasks.map((task, index) => <div key={String(task.id ?? index)} className="rounded-xl border border-slate-200 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-medium text-slate-800">{task.name || task.command || `Scheduled job ${index + 1}`}</h4><span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">{task.enabled === false ? 'Disabled' : task.status || 'Registered'}</span></div><p className="mt-1 font-mono text-xs text-slate-600">{task.command || 'Laravel scheduled callback'} · {task.schedule || 'Schedule not reported'}</p><p className="mt-2 text-xs text-slate-500">Next run: {task.nextRun ? new Date(task.nextRun).toLocaleString() : 'Not reported by scheduler API'}</p></div>)}</div>
-            )}
-          </div>
-          <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900"><strong>Operations guide:</strong> jobs run only when the host scheduler is active. The dashboard lists Laravel's schedule definitions and cannot verify that Windows Task Scheduler or system cron is enabled on the server.</p>
+        <div className="space-y-6">
+          <ScheduledJobsPage embedded={true} />
         </div>
       )}
 

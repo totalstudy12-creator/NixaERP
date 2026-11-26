@@ -45,11 +45,11 @@ class InvoiceController extends Controller
             ->select('invoices.*')
             ->selectSub($receivedSubquery, 'received_amount')
             ->with([
-                'company',
-                'branch',
-                'customer',
-                'items.product',
-                'payments',
+                'company:id,name',
+                'branch:id,name,company_id',
+                'customer:id,name,phone,contact_no,email,billing_city,billing_state',
+                'items.product:id,name,sku,unit',
+                'payments:id,invoice_id,amount,payment_method,transaction_date,status',
                 'deliveryOrder:id,company_id,branch_id,invoice_id,delivery_order_no,status,expected_delivery_date,delivery_completed_at,current_trip_id,recipient_name,recipient_phone,town,district',
                 'deliveryOrder.currentTrip:id,trip_code,vehicle_id,driver_id,status,actual_departure,actual_return',
                 'deliveryOrder.currentTrip.vehicle:id,name,registration_number',

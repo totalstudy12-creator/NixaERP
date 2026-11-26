@@ -12,7 +12,7 @@ class Order extends Model
     use HasFactory, SoftDeletes;
 
     protected $fillable = [
-        'company_id', 'customer_id', 'quotation_id',
+        'company_id', 'branch_id', 'customer_id', 'quotation_id',
         'order_no', 'discount_amount', 'source', 'reference_no',
         'total_amount', 'tax_amount',
         'payment_amount', 'payment_method', 'is_partial',
@@ -63,6 +63,7 @@ class Order extends Model
 
     // Relationships
     public function company() { return $this->belongsTo(Company::class); }
+    public function branch() { return $this->belongsTo(Branch::class); }
     public function customer() { return $this->belongsTo(Customer::class); }
     public function items() { return $this->hasMany(OrderItem::class); }
     public function invoice() { return $this->hasOne(Invoice::class); }

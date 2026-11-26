@@ -54,4 +54,9 @@ class Employee extends Model
     {
         return $this->belongsTo(Employee::class, 'reporting_manager_id');
     }
+
+    public function biometricEnrollments()
+    {
+        return $this->hasMany(EmployeeBiometricEnrollment::class, 'employee_id');
+    }
 }

@@ -113,17 +113,11 @@ class ReportController extends Controller
             }
         }
 
-        $user          = auth()->user();
-        $userCompanyId = $user->company_id ?? null;
+        [$companyId, $branchId] = \App\Services\TenantContext::resolveScope(
+            isset($v['company_id']) ? (int) $v['company_id'] : null,
+            isset($v['branch_id']) ? (int) $v['branch_id'] : null
+        );
 
-        // Security: user bound to a company must never read another company.
-        if ($userCompanyId !== null) {
-            $companyId = (int) $userCompanyId;
-        } else {
-            $companyId = isset($v['company_id']) ? (int) $v['company_id'] : null;
-        }
-
-        $branchId = isset($v['branch_id']) ? (int) $v['branch_id'] : null;
         if ($branchId && $companyId !== null) {
             $branchBelongsToCompany = \Illuminate\Support\Facades\DB::table('branches')
                 ->where('id', $branchId)

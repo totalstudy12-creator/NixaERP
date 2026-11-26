@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Attendance;
+use App\Models\Employee;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Carbon\Carbon;
@@ -14,7 +16,23 @@ class AttendanceController extends Controller
 
     public function index(Request $request)
     {
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
         $query = Attendance::with('employee');
+
+        if ($scopedCompanyId !== null || $scopedBranchId !== null) {
+            $query->whereHas('employee', function ($q) use ($scopedCompanyId, $scopedBranchId) {
+                if ($scopedCompanyId !== null) {
+                    $q->where('company_id', $scopedCompanyId);
+                }
+                if ($scopedBranchId !== null) {
+                    $q->where('branch_id', $scopedBranchId);
+                }
+            });
+        }
 
         if ($request->filled('employee_id')) {
             $query->where('employee_id', $request->employee_id);
@@ -52,10 +70,28 @@ class AttendanceController extends Controller
         return response()->json(['data' => $list]);
     }
 
-    public function todaySummary()
+    public function todaySummary(Request $request)
     {
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
         $today = now()->toDateString();
-        $all = Attendance::where('date', $today)->get();
+        $query = Attendance::where('date', $today);
+
+        if ($scopedCompanyId !== null || $scopedBranchId !== null) {
+            $query->whereHas('employee', function ($q) use ($scopedCompanyId, $scopedBranchId) {
+                if ($scopedCompanyId !== null) {
+                    $q->where('company_id', $scopedCompanyId);
+                }
+                if ($scopedBranchId !== null) {
+                    $q->where('branch_id', $scopedBranchId);
+                }
+            });
+        }
+
+        $all = $query->get();
 
         $present = $all->whereIn('status', ['present', 'on_time', 'late', 'remote'])->count();
         $absent = $all->where('status', 'absent')->count();
@@ -71,13 +107,29 @@ class AttendanceController extends Controller
     }
 
     // ---------- NEW: Today employee attendance list ----------
-    public function todayEmployees()
+    public function todayEmployees(Request $request)
     {
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
         $today = now()->toDateString();
 
-        $attendances = Attendance::with('employee')
-            ->where('date', $today)
-            ->get()
+        $query = Attendance::with('employee')->where('date', $today);
+
+        if ($scopedCompanyId !== null || $scopedBranchId !== null) {
+            $query->whereHas('employee', function ($q) use ($scopedCompanyId, $scopedBranchId) {
+                if ($scopedCompanyId !== null) {
+                    $q->where('company_id', $scopedCompanyId);
+                }
+                if ($scopedBranchId !== null) {
+                    $q->where('branch_id', $scopedBranchId);
+                }
+            });
+        }
+
+        $attendances = $query->get()
             ->map(function ($attendance) {
                 $employee = $attendance->employee;
 
@@ -137,6 +189,9 @@ class AttendanceController extends Controller
             'location'    => 'nullable|string|max:100',
         ]);
 
+        $employee = Employee::findOrFail($validated['employee_id']);
+        TenantContext::authorize($employee);
+
         $attendance = Attendance::updateOrCreate(
             [
                 'employee_id' => $validated['employee_id'],
@@ -152,12 +207,18 @@ class AttendanceController extends Controller
     public function show($id)
     {
         $attendance = Attendance::with('employee')->findOrFail($id);
+        if ($attendance->employee) {
+            TenantContext::authorize($attendance->employee);
+        }
         return response()->json($this->formatAttendance($attendance));
     }
 
     public function update(Request $request, $id)
     {
-        $attendance = Attendance::findOrFail($id);
+        $attendance = Attendance::with('employee')->findOrFail($id);
+        if ($attendance->employee) {
+            TenantContext::authorize($attendance->employee);
+        }
         $validated = $request->validate([
             'status'      => [
                 'sometimes',
@@ -182,7 +243,11 @@ class AttendanceController extends Controller
 
     public function destroy($id)
     {
-        Attendance::destroy($id);
+        $attendance = Attendance::with('employee')->findOrFail($id);
+        if ($attendance->employee) {
+            TenantContext::authorize($attendance->employee);
+        }
+        $attendance->delete();
         return response()->noContent();
     }
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Backup;
 use App\Services\BackupService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Storage;
 
@@ -17,7 +18,7 @@ class BackupController extends Controller
 
     public function index()
     {
-        $data = $this->service->getHealthSummary();
+        $data = Cache::remember('backup_health_summary', 20, fn () => $this->service->getHealthSummary());
         return response()->json($data);
     }
 
@@ -28,6 +29,7 @@ class BackupController extends Controller
         ]);
 
         $backup = $this->service->createBackup($request->input('type', 'manual'));
+        Cache::forget('backup_health_summary');
 
         return response()->json([
             'success' => true,
@@ -48,6 +50,7 @@ class BackupController extends Controller
 
         $backup = Backup::findOrFail($request->input('backup_id'));
         $restored = $this->service->restoreBackup($backup);
+        Cache::forget('backup_health_summary');
 
         return response()->json([
             'success' => true,

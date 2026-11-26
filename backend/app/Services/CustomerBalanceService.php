@@ -73,18 +73,18 @@ class CustomerBalanceService
 
                     // Pre-aggregate payments linked to these invoices
                     $invPayments = [];
-                    if ($paymentTable && !empty($unpaidInvIds) && Schema::hasColumn($paymentTable, 'invoice_id')) {
+                    if ($paymentTable && !empty($unpaidInvIds) && self::hasTableColumn($paymentTable, 'invoice_id')) {
                         $payQ = DB::table($paymentTable)->whereIn('invoice_id', $unpaidInvIds);
-                        if (Schema::hasColumn($paymentTable, 'deleted_at')) {
+                        if (self::hasTableColumn($paymentTable, 'deleted_at')) {
                             $payQ->whereNull('deleted_at');
                         }
-                        if (Schema::hasColumn($paymentTable, 'payment_direction')) {
+                        if (self::hasTableColumn($paymentTable, 'payment_direction')) {
                             $payQ->where(function ($w) {
                                 $w->where('payment_direction', 'inward')
                                   ->orWhereNull('payment_direction');
                             });
                         }
-                        if (Schema::hasColumn($paymentTable, 'status')) {
+                        if (self::hasTableColumn($paymentTable, 'status')) {
                             $payQ->where('status', '!=', 'cancelled');
                         }
                         $invPayments = $payQ->groupBy('invoice_id')
@@ -280,6 +280,11 @@ class CustomerBalanceService
             }
         }
         return self::$pickedAmountColumnCache[$cacheKey] = $existing[0];
+    }
+
+    private static function hasTableColumn(string $table, string $column): bool
+    {
+        return isset(self::tableColumns($table)[$column]);
     }
 
     private static function tableColumns(string $table): array

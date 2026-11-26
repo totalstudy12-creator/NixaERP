@@ -8,24 +8,32 @@ use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 
 class CompanyController extends Controller
 {
     /**
      * Display a listing of companies.
-     * Returns paginated result with `data` key.
+     * Returns paginated result with `data` key, or full list when `all=true`.
      */
-    public function index()
+    public function index(Request $request)
     {
         $user = Auth::user();
-        $isAdmin = $user && ($user->hasRole('Admin') || $user->hasRole('Super Admin'));
-
+        $isAdmin = $user && ($user->hasRole('Admin') || $user->hasRole('Super Admin') || $user->can('tenant.context.global'));
+        
         $query = Company::orderBy('name');
         if (!$isAdmin && $user?->company_id) {
             $query->where('id', (int) $user->company_id);
         }
 
-        return $query->paginate(15);
+        if ($request->boolean('all')) {
+            return response()->json([
+                'data' => $query->get(),
+            ]);
+        }
+
+        $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
+        return $query->paginate($perPage)->withQueryString();
     }
 
     /**
@@ -52,6 +60,7 @@ class CompanyController extends Controller
         ]);
 
         $company = Company::create($data);
+        $this->clearCompanyCache();
 
         return response()->json($company, Response::HTTP_CREATED);
     }
@@ -93,6 +102,7 @@ class CompanyController extends Controller
         ]);
 
         $company->update($data);
+        $this->clearCompanyCache();
 
         return response()->json($company);
     }
@@ -108,7 +118,13 @@ class CompanyController extends Controller
         }
 
         $company->delete();
+        $this->clearCompanyCache();
 
         return response()->noContent();
+    }
+
+    private function clearCompanyCache(): void
+    {
+        Cache::forget('companies_index_admin');
     }
 }

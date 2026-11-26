@@ -84,4 +84,9 @@ class BankStatementTransaction extends Model
     {
         return $this->belongsTo(BankReconciliationRule::class, 'learned_rule_id');
     }
+    public function company()
+    {
+        return $this->belongsTo(Company::class);
+    }
+
 }

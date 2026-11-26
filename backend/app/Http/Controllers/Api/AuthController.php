@@ -150,6 +150,38 @@ class AuthController extends Controller
             return response()->json(['message' => 'Invalid credentials'], Response::HTTP_UNAUTHORIZED);
         }
 
+        // 4. Validate Company & Branch Assignment
+        $assignmentCheck = \App\Services\TenantContext::validateUserAssignment($user);
+        if (!$assignmentCheck['valid']) {
+            $this->ipSecurity->recordLoginAttempt(
+                $ip,
+                $request->email,
+                'blocked',
+                $assignmentCheck['message'],
+                $user,
+                $request
+            );
+
+            AuditLogger::log(
+                'Authentication',
+                'Tenant Assignment Validation Failed',
+                'warning',
+                "Login blocked for {$user->email}: {$assignmentCheck['message']}",
+                'User',
+                $user->id,
+                ['company_id' => $user->company_id, 'branch_id' => $user->branch_id],
+                null,
+                $assignmentCheck['code'],
+                $user,
+                $request
+            );
+
+            return response()->json([
+                'message'    => $assignmentCheck['message'],
+                'error_code' => $assignmentCheck['code'],
+            ], Response::HTTP_FORBIDDEN);
+        }
+
         if ($user->hasTwoFactorEnabled()) {
             $challengeToken = $this->challenges->issue($user, $request);
 
@@ -183,10 +215,12 @@ class AuthController extends Controller
         // Record User Session
         $deviceInfo = $this->ipSecurity->parseUserAgent($request->userAgent());
         $session = UserSession::create([
-            'user_id'          => $user->id,
-            'sanctum_token_id' => $token->accessToken->id,
-            'session_id'       => Str::random(40),
-            'ip_address'       => $ip,
+            'user_id'           => $user->id,
+            'sanctum_token_id'  => $token->accessToken->id,
+            'session_id'        => Str::random(40),
+            'active_company_id' => $user->company_id,
+            'active_branch_id'  => $user->branch_id,
+            'ip_address'        => $ip,
             'user_agent'       => mb_substr((string) $request->userAgent(), 0, 1000),
             'device_name'      => $deviceInfo['platform'] . ' (' . $deviceInfo['browser'] . ')',
             'device_type'      => $deviceInfo['device_type'],
@@ -433,29 +467,103 @@ class AuthController extends Controller
     }
 
     /**
+     * Switch the active tenant context (company or branch) for the current session.
+     */
+    public function switchContext(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'company_id' => 'nullable|integer|exists:companies,id',
+            'branch_id'  => 'nullable|integer|exists:branches,id',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Validation failed',
+                'errors'  => $validator->errors(),
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $result = \App\Services\TenantContext::switchContext(
+            $request->input('company_id'),
+            $request->input('branch_id'),
+            $request->user(),
+            $request
+        );
+
+        $user = $request->user()->fresh()->load(['roles', 'company', 'branch']);
+
+        $serializedUser = $this->serializeUser($user);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Tenant context updated successfully.',
+            'context' => $result,
+            'data'    => [
+                'user' => $serializedUser,
+            ],
+            'user'    => $serializedUser,
+        ]);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function serializeUser(User $user): array
     {
+        $user->loadMissing(['company', 'branch']);
         // Uses the renamed resolver — NOT `permissions()`.
         $permissions = $user->resolvePermissions();
 
+        $tokenId = $user->currentAccessToken()?->id;
+        $activeSession = null;
+        if ($tokenId) {
+            $activeSession = UserSession::where('user_id', $user->id)
+                ->where('sanctum_token_id', $tokenId)
+                ->where('is_active', true)
+                ->first();
+        }
+        if (!$activeSession) {
+            $activeSession = UserSession::where('user_id', $user->id)
+                ->where('is_active', true)
+                ->latest('id')
+                ->first();
+        }
+
+        $activeCompanyId = $activeSession?->active_company_id ?: $user->company_id;
+        $activeBranchId = $activeSession?->active_branch_id ?: $user->branch_id;
+
+        $activeCompany = $activeCompanyId ? \App\Models\Company::find($activeCompanyId) : $user->company;
+        $activeBranch = $activeBranchId ? \App\Models\Branch::find($activeBranchId) : $user->branch;
+
         return [
-            'id'                 => $user->id,
-            'name'               => $user->name,
-            'email'              => $user->email,
-            'phone'              => $user->phone,
-            'location'           => $user->location,
-            'timezone'           => $user->timezone,
-            'bio'                => $user->bio,
-            'avatar_url'         => $user->avatar_url,
-            'status'             => $user->status ?? 'active',
-            'company_id'         => $user->company_id,
-            'branch_id'          => $user->branch_id,
-            'last_login_at'      => $user->last_login_at?->toISOString(),
-            'last_login_ip'      => $user->last_login_ip,
-            'two_factor_enabled' => $user->hasTwoFactorEnabled(),
-            'password_changed_at' => $user->password_changed_at?->toISOString(),
+            'id'                   => $user->id,
+            'name'                 => $user->name,
+            'email'                => $user->email,
+            'phone'                => $user->phone,
+            'location'             => $user->location,
+            'timezone'             => $user->timezone,
+            'bio'                  => $user->bio,
+            'avatar_url'           => $user->avatar_url,
+            'status'               => $user->status ?? 'active',
+            'company_id'           => $user->company_id,
+            'branch_id'            => $user->branch_id,
+            'company_name'         => $user->company?->name,
+            'company_code'         => $user->company?->code,
+            'branch_name'          => $user->branch?->name,
+            'branch_code'          => $user->branch?->code,
+            'tenant_scope'         => \App\Services\TenantContext::getScopeType($user),
+            'can_switch_context'   => \App\Services\TenantContext::canSwitchContext($user),
+            'can_switch_company'   => \App\Services\TenantContext::canSwitchCompany($user),
+            'can_switch_branch'    => \App\Services\TenantContext::canSwitchBranch($user),
+            'active_company_id'    => $activeCompanyId,
+            'active_company_name'  => $activeCompany?->name,
+            'active_branch_id'     => $activeBranchId,
+            'active_branch_name'   => $activeBranch?->name,
+            'last_login_at'        => $user->last_login_at?->toISOString(),
+            'last_login_ip'        => $user->last_login_ip,
+            'two_factor_enabled'   => $user->hasTwoFactorEnabled(),
+            'password_changed_at'  => $user->password_changed_at?->toISOString(),
             'must_change_password' => (bool) ($user->must_change_password ?? false),
 
             'roles' => $user->roles->map(fn ($r) => [

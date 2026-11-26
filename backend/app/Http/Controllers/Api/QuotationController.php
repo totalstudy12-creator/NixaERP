@@ -229,6 +229,17 @@ class QuotationController extends Controller
             'items.*.is_inter_state'   => 'nullable|boolean',
         ]);
 
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($validated['company_id']) ? (int) $validated['company_id'] : null,
+            isset($validated['branch_id']) ? (int) $validated['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $validated['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null) {
+            $validated['branch_id'] = $scopedBranchId;
+        }
+
         $quotationNumber = $this->resolveQuotationNumber($validated['quotation_number'] ?? null);
 
         $quotation = DB::transaction(function () use ($validated, $quotationNumber) {
@@ -546,6 +557,7 @@ class QuotationController extends Controller
     public function updateStatus(Request $request, int $id): JsonResponse
     {
         $quotation = Quotation::findOrFail($id);
+        TenantContext::authorize($quotation);
 
         if ($quotation->status === 'converted') {
             return response()->json([

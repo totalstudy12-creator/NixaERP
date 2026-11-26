@@ -49,4 +49,14 @@ class StockMovement extends Model
     {
         return $this->belongsTo(User::class, 'created_by');
     }
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    public function branch(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class);
+    }
+
 }

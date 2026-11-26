@@ -22,7 +22,7 @@ class OrderController extends Controller
             ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
         );
 
-        $query = Order::with(['company', 'customer', 'items.product'])
+        $query = Order::with(['company', 'branch', 'customer', 'items.product'])
             ->orderBy('created_at', 'desc');
 
         if ($scopedCompanyId !== null) {
@@ -64,6 +64,8 @@ class OrderController extends Controller
     {
         $data = $request->validate([
             'company_id'         => 'required|exists:companies,id',
+            'branch_id'          => 'nullable|exists:branches,id',
+            'branch_id'          => 'nullable|exists:branches,id',
             'customer_id'        => 'required|exists:customers,id',
             'quotation_id'       => 'nullable|exists:quotations,id',
             'order_no'           => 'nullable|string|max:100|unique:orders,order_no',
@@ -102,6 +104,9 @@ class OrderController extends Controller
         );
         if ($scopedCompanyId !== null) {
             $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null) {
+            $data['branch_id'] = $scopedBranchId;
         }
 
         // Default payment_amount to total if not explicitly set
@@ -144,6 +149,8 @@ class OrderController extends Controller
         TenantContext::authorize($order);
         $data = $request->validate([
             'company_id'         => 'required|exists:companies,id',
+            'branch_id'          => 'nullable|exists:branches,id',
+            'branch_id'          => 'nullable|exists:branches,id',
             'customer_id'        => 'required|exists:customers,id',
             'quotation_id'       => 'nullable|exists:quotations,id',
             'order_no'           => 'required|string|max:100|unique:orders,order_no,' . $order->id,

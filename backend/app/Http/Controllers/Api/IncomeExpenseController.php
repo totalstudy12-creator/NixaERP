@@ -91,6 +91,17 @@ class IncomeExpenseController extends Controller
     {
         $data = $request->validated();
 
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($data['company_id']) ? (int) $data['company_id'] : null,
+            isset($data['branch_id']) ? (int) $data['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null) {
+            $data['branch_id'] = $scopedBranchId;
+        }
+
         if (! empty($data['branch_id']) && Company::whereKey($data['company_id'])->whereHas('branches', fn ($query) => $query->whereKey($data['branch_id']))->doesntExist()) {
             throw ValidationException::withMessages(['branch_id' => ['The selected branch is not valid for the selected company.']]);
         }
@@ -111,6 +122,17 @@ class IncomeExpenseController extends Controller
     {
         TenantContext::authorize($financialEntry);
         $data = $request->validated();
+
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($data['company_id']) ? (int) $data['company_id'] : null,
+            isset($data['branch_id']) ? (int) $data['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null) {
+            $data['branch_id'] = $scopedBranchId;
+        }
 
         if (! empty($data['branch_id']) && Company::whereKey($data['company_id'] ?? $financialEntry->company_id)->whereHas('branches', fn ($query) => $query->whereKey($data['branch_id']))->doesntExist()) {
             throw ValidationException::withMessages(['branch_id' => ['The selected branch is not valid for the selected company.']]);

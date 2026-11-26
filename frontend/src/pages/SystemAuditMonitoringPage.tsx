@@ -4,11 +4,13 @@ import {
   Activity, Shield, ShieldAlert, Server, Database, AlertTriangle,
   CheckCircle2, Clock, Cpu, HardDrive, RefreshCw, Search, Download,
   Eye, X, FileText, Layers, Copy, Check, ChevronRight, ChevronLeft,
-  Trash2, Zap, MessageSquare,
+  Trash2, Zap, MessageSquare, RotateCcw, Calendar, Filter,
 } from 'lucide-react';
 
 import { apiClient } from '../api';
 import { useNotification } from '../components/NotificationContext';
+import { usePermission } from '../hooks/usePermission';
+import { PermissionDeniedPage } from './PermissionDeniedPage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -19,6 +21,33 @@ import { Input } from '@/components/ui/input';
  * ========================================================================== */
 
 type ActiveTab = 'overview' | 'audit' | 'api' | 'errors' | 'security' | 'health' | 'integrity';
+
+type DatePreset = '24h' | 'today' | 'yesterday' | '7d' | '30d' | 'custom';
+
+function getPresetDates(preset: DatePreset): { from: string; to: string } {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const format = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  if (preset === 'today') {
+    const todayStr = format(now);
+    return { from: todayStr, to: todayStr };
+  }
+  if (preset === 'yesterday') {
+    const y = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const yStr = format(y);
+    return { from: yStr, to: yStr };
+  }
+  if (preset === '7d') {
+    const d = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    return { from: format(d), to: format(now) };
+  }
+  if (preset === '30d') {
+    const d = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    return { from: format(d), to: format(now) };
+  }
+  return { from: '', to: '' };
+}
 
 interface PaginationMeta {
   current_page: number;
@@ -273,8 +302,43 @@ function SkeletonRow({ cols }: { cols: number }) {
 
 export function SystemAuditMonitoringPage() {
   const { showSuccess, showError } = useNotification();
+  const { can, isSuperAdmin } = usePermission();
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  /* ---- Permissions & Capabilities ---- */
+  const canViewMonitoring = isSuperAdmin || can('system.monitoring.view') || can('view health');
+  const canViewAudit =
+    isSuperAdmin ||
+    can('system.audit.view') ||
+    can('audit_logs.view') ||
+    can('audit.view') ||
+    can('view audit logs') ||
+    can('view dashboard login activity') ||
+    can('view admin login activity');
+  const canViewPage = canViewMonitoring || canViewAudit;
+
+  const canManage = isSuperAdmin || can('system.monitoring.manage');
+  const canExport = isSuperAdmin || can('system.audit.export') || can('audit_logs.export') || can('audit.export');
+  const canVerifyIntegrity = isSuperAdmin || can('system.audit.view') || can('system.monitoring.manage');
+
+  const availableTabs = useMemo(() => {
+    return TABS.filter((tab) => {
+      if (tab.id === 'audit' || tab.id === 'security') return canViewAudit || canViewMonitoring;
+      if (tab.id === 'integrity') return canVerifyIntegrity || canViewMonitoring;
+      return canViewMonitoring;
+    });
+  }, [canViewAudit, canViewMonitoring, canVerifyIntegrity]);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (canViewMonitoring) return 'overview';
+    if (canViewAudit) return 'audit';
+    return 'overview';
+  });
+
+  useEffect(() => {
+    if (availableTabs.length > 0 && !availableTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(availableTabs[0].id);
+    }
+  }, [availableTabs, activeTab]);
 
   // Independent loading flags — current tab determines refresh-disable
   const [loadingOverview, setLoadingOverview] = useState(false);
@@ -286,6 +350,13 @@ export function SystemAuditMonitoringPage() {
   const [exportingAudit, setExportingAudit] = useState(false);
   const [verifyingIntegrity, setVerifyingIntegrity] = useState(false);
   const [pruningTelemetry, setPruningTelemetry] = useState(false);
+  const [resettingTelemetry, setResettingTelemetry] = useState(false);
+  const [resettingFilters, setResettingFilters] = useState(false);
+
+  // Date Filter State
+  const [datePreset, setDatePreset] = useState<DatePreset>('24h');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   // Data
   const [overviewData, setOverviewData] = useState<any>(null);
@@ -312,6 +383,8 @@ export function SystemAuditMonitoringPage() {
   const [securityEvents, setSecurityEvents] = useState<any[]>([]);
   const [secMeta, setSecMeta] = useState<PaginationMeta>(EMPTY_META);
   const [secPage, setSecPage] = useState(1);
+  const [secSearch, setSecSearch] = useState('');
+  const [secStatus, setSecStatus] = useState('');
 
   const [healthData, setHealthData] = useState<any>(null);
 
@@ -328,10 +401,13 @@ export function SystemAuditMonitoringPage() {
 
   /* ----- Loaders ----- */
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async (from = dateFrom, to = dateTo) => {
     setLoadingOverview(true);
     try {
-      const res = await apiClient.getMonitoringOverview();
+      const params: any = {};
+      if (from) params.from = from;
+      if (to) params.to = to;
+      const res = await apiClient.getMonitoringOverview(params);
       if (!mountedRef.current) return;
       if (res?.success) setOverviewData(res.data);
     } catch (err: any) {
@@ -339,16 +415,19 @@ export function SystemAuditMonitoringPage() {
     } finally {
       if (mountedRef.current) setLoadingOverview(false);
     }
-  }, [showError]);
+  }, [dateFrom, dateTo, showError]);
 
-  const loadAuditLogs = useCallback(async (page: number) => {
+  const loadAuditLogs = useCallback(async (page: number, from = dateFrom, to = dateTo, overrideFilters?: typeof auditFilters) => {
     setLoadingAudit(true);
     try {
+      const filters = overrideFilters ?? auditFilters;
       const params: any = { page, per_page: 20 };
-      const { search, module, status } = auditFilters;
+      const { search, module, status } = filters;
       if (search) params.search = search;
       if (module) params.module = module;
       if (status) params.status = status;
+      if (from) params.from = from;
+      if (to) params.to = to;
 
       const res: any = await apiClient.getAuditLogs(params);
       if (!mountedRef.current) return;
@@ -365,16 +444,19 @@ export function SystemAuditMonitoringPage() {
     } finally {
       if (mountedRef.current) setLoadingAudit(false);
     }
-  }, [auditFilters, showError]);
+  }, [auditFilters, dateFrom, dateTo, showError]);
 
-  const loadApiRequests = useCallback(async (page: number) => {
+  const loadApiRequests = useCallback(async (page: number, from = dateFrom, to = dateTo, overrideFilters?: typeof apiFilters) => {
     setLoadingApi(true);
     try {
+      const filters = overrideFilters ?? apiFilters;
       const params: any = { page, per_page: 25 };
-      const { search, method, status_code } = apiFilters;
+      const { search, method, status_code } = filters;
       if (search) params.search = search;
       if (method) params.method = method;
       if (status_code) params.status_code = status_code;
+      if (from) params.from = from;
+      if (to) params.to = to;
 
       const res = await apiClient.getMonitoringApiRequests(params);
       if (!mountedRef.current) return;
@@ -393,15 +475,18 @@ export function SystemAuditMonitoringPage() {
     } finally {
       if (mountedRef.current) setLoadingApi(false);
     }
-  }, [apiFilters, showError]);
+  }, [apiFilters, dateFrom, dateTo, showError]);
 
-  const loadErrors = useCallback(async (page: number) => {
+  const loadErrors = useCallback(async (page: number, from = dateFrom, to = dateTo, overrideFilters?: typeof errorFilters) => {
     setLoadingErrors(true);
     try {
+      const filters = overrideFilters ?? errorFilters;
       const params: any = { page, per_page: 20 };
-      const { status, search } = errorFilters;
+      const { status, search } = filters;
       if (status) params.status = status;
       if (search) params.search = search;
+      if (from) params.from = from;
+      if (to) params.to = to;
 
       const res = await apiClient.getMonitoringErrors(params);
       if (!mountedRef.current) return;
@@ -414,12 +499,18 @@ export function SystemAuditMonitoringPage() {
     } finally {
       if (mountedRef.current) setLoadingErrors(false);
     }
-  }, [errorFilters, showError]);
+  }, [errorFilters, dateFrom, dateTo, showError]);
 
-  const loadSecurityEvents = useCallback(async (page: number) => {
+  const loadSecurityEvents = useCallback(async (page: number, from = dateFrom, to = dateTo, search = secSearch, status = secStatus) => {
     setLoadingSecurity(true);
     try {
-      const res = await apiClient.getMonitoringSecurityEvents({ page, per_page: 20 });
+      const params: any = { page, per_page: 20 };
+      if (search) params.search = search;
+      if (status) params.status = status;
+      if (from) params.from = from;
+      if (to) params.to = to;
+
+      const res = await apiClient.getMonitoringSecurityEvents(params);
       if (!mountedRef.current) return;
       if (res?.success) {
         setSecurityEvents(res.data || []);
@@ -430,7 +521,7 @@ export function SystemAuditMonitoringPage() {
     } finally {
       if (mountedRef.current) setLoadingSecurity(false);
     }
-  }, [showError]);
+  }, [dateFrom, dateTo, secSearch, secStatus, showError]);
 
   const loadHealth = useCallback(async () => {
     setLoadingHealth(true);
@@ -449,16 +540,109 @@ export function SystemAuditMonitoringPage() {
 
   useEffect(() => {
     switch (activeTab) {
-      case 'overview': void loadOverview(); break;
-      case 'audit':    void loadAuditLogs(auditFilters.page); break;
-      case 'api':      void loadApiRequests(apiFilters.page); break;
-      case 'errors':   void loadErrors(errorFilters.page); break;
-      case 'security': void loadSecurityEvents(secPage); break;
-      case 'health':   void loadHealth(); break;
+      case 'overview': if (canViewMonitoring) void loadOverview(); break;
+      case 'audit':    if (canViewAudit || canViewMonitoring) void loadAuditLogs(auditFilters.page); break;
+      case 'api':      if (canViewMonitoring) void loadApiRequests(apiFilters.page); break;
+      case 'errors':   if (canViewMonitoring) void loadErrors(errorFilters.page); break;
+      case 'security': if (canViewAudit || canViewMonitoring) void loadSecurityEvents(secPage); break;
+      case 'health':   if (canViewMonitoring) void loadHealth(); break;
       // integrity: no auto-fetch
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab]);
+  }, [activeTab, canViewMonitoring, canViewAudit]);
+
+  /* ----- Date & Preset Handlers ----- */
+
+  const handlePresetSelect = useCallback(
+    (preset: DatePreset) => {
+      setDatePreset(preset);
+      if (preset === 'custom') return;
+      const { from, to } = getPresetDates(preset);
+      setDateFrom(from);
+      setDateTo(to);
+      switch (activeTab) {
+        case 'overview': if (canViewMonitoring) void loadOverview(from, to); break;
+        case 'audit':    if (canViewAudit || canViewMonitoring) void loadAuditLogs(1, from, to); break;
+        case 'api':      if (canViewMonitoring) void loadApiRequests(1, from, to); break;
+        case 'errors':   if (canViewMonitoring) void loadErrors(1, from, to); break;
+        case 'security': if (canViewAudit || canViewMonitoring) void loadSecurityEvents(1, from, to); break;
+      }
+    },
+    [activeTab, canViewMonitoring, canViewAudit, loadOverview, loadAuditLogs, loadApiRequests, loadErrors, loadSecurityEvents]
+  );
+
+  const handleCustomDateChange = useCallback(
+    (from: string, to: string) => {
+      setDatePreset('custom');
+      setDateFrom(from);
+      setDateTo(to);
+      if ((from && to) || (!from && !to)) {
+        switch (activeTab) {
+          case 'overview': if (canViewMonitoring) void loadOverview(from, to); break;
+          case 'audit':    if (canViewAudit || canViewMonitoring) void loadAuditLogs(1, from, to); break;
+          case 'api':      if (canViewMonitoring) void loadApiRequests(1, from, to); break;
+          case 'errors':   if (canViewMonitoring) void loadErrors(1, from, to); break;
+          case 'security': if (canViewAudit || canViewMonitoring) void loadSecurityEvents(1, from, to); break;
+        }
+      }
+    },
+    [activeTab, canViewMonitoring, canViewAudit, loadOverview, loadAuditLogs, loadApiRequests, loadErrors, loadSecurityEvents]
+  );
+
+  /* ----- Working Reset Action ----- */
+
+  const handleResetFilters = useCallback(() => {
+    setResettingFilters(true);
+    setDatePreset('24h');
+    setDateFrom('');
+    setDateTo('');
+    const cleanAudit = { search: '', module: '', status: '', page: 1 };
+    const cleanApi = { search: '', method: '', status_code: '', page: 1 };
+    const cleanErrors = { status: 'unresolved', search: '', page: 1 };
+    setAuditFilters(cleanAudit);
+    setApiFilters(cleanApi);
+    setErrorFilters(cleanErrors);
+    setSecSearch('');
+    setSecStatus('');
+    setSecPage(1);
+
+    // Immediately trigger reload with cleared filters
+    switch (activeTab) {
+      case 'overview': if (canViewMonitoring) void loadOverview('', ''); break;
+      case 'audit':    if (canViewAudit || canViewMonitoring) void loadAuditLogs(1, '', '', cleanAudit); break;
+      case 'api':      if (canViewMonitoring) void loadApiRequests(1, '', '', cleanApi); break;
+      case 'errors':   if (canViewMonitoring) void loadErrors(1, '', '', cleanErrors); break;
+      case 'security': if (canViewAudit || canViewMonitoring) void loadSecurityEvents(1, '', '', '', ''); break;
+      case 'health':   if (canViewMonitoring) void loadHealth(); break;
+    }
+
+    setTimeout(() => {
+      if (mountedRef.current) setResettingFilters(false);
+    }, 400);
+
+    showSuccess('Filters Reset', 'All date and filter parameters reset to default live state.');
+  }, [activeTab, canViewMonitoring, canViewAudit, loadOverview, loadAuditLogs, loadApiRequests, loadErrors, loadSecurityEvents, loadHealth, showSuccess]);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (datePreset !== '24h' || Boolean(dateFrom) || Boolean(dateTo)) count++;
+    if (activeTab === 'audit') {
+      if (auditFilters.search) count++;
+      if (auditFilters.module) count++;
+      if (auditFilters.status) count++;
+    } else if (activeTab === 'api') {
+      if (apiFilters.search) count++;
+      if (apiFilters.method) count++;
+      if (apiFilters.status_code) count++;
+    } else if (activeTab === 'errors') {
+      if (errorFilters.search) count++;
+      if (errorFilters.status && errorFilters.status !== 'unresolved') count++;
+    } else if (activeTab === 'security') {
+      if (secSearch) count++;
+      if (secStatus) count++;
+    }
+    return count;
+  }, [datePreset, dateFrom, dateTo, activeTab, auditFilters, apiFilters, errorFilters, secSearch, secStatus]);
 
   /* ----- Pagination helpers (single source of truth) ----- */
 
@@ -470,8 +654,8 @@ export function SystemAuditMonitoringPage() {
   const applyAuditFilters = useCallback((patch: Partial<typeof auditFilters>) => {
     const next = { ...auditFilters, ...patch, page: 1 };
     setAuditFilters(next);
-    void loadAuditLogs(1);
-  }, [auditFilters, loadAuditLogs]);
+    void loadAuditLogs(1, dateFrom, dateTo, next);
+  }, [auditFilters, dateFrom, dateTo, loadAuditLogs]);
 
   const goToApiPage = useCallback((page: number) => {
     setApiFilters((prev) => ({ ...prev, page }));
@@ -481,8 +665,8 @@ export function SystemAuditMonitoringPage() {
   const applyApiFilters = useCallback((patch: Partial<typeof apiFilters>) => {
     const next = { ...apiFilters, ...patch, page: 1 };
     setApiFilters(next);
-    void loadApiRequests(1);
-  }, [apiFilters, loadApiRequests]);
+    void loadApiRequests(1, dateFrom, dateTo, next);
+  }, [apiFilters, dateFrom, dateTo, loadApiRequests]);
 
   const goToErrorPage = useCallback((page: number) => {
     setErrorFilters((prev) => ({ ...prev, page }));
@@ -492,8 +676,8 @@ export function SystemAuditMonitoringPage() {
   const applyErrorFilters = useCallback((patch: Partial<typeof errorFilters>) => {
     const next = { ...errorFilters, ...patch, page: 1 };
     setErrorFilters(next);
-    void loadErrors(1);
-  }, [errorFilters, loadErrors]);
+    void loadErrors(1, dateFrom, dateTo, next);
+  }, [errorFilters, dateFrom, dateTo, loadErrors]);
 
   const goToSecPage = useCallback((page: number) => {
     setSecPage(page);
@@ -516,21 +700,25 @@ export function SystemAuditMonitoringPage() {
 
   const refreshCurrentTab = useCallback(() => {
     switch (activeTab) {
-      case 'overview': return loadOverview();
-      case 'audit': return loadAuditLogs(auditFilters.page);
-      case 'api': return loadApiRequests(apiFilters.page);
-      case 'errors': return loadErrors(errorFilters.page);
-      case 'security': return loadSecurityEvents(secPage);
-      case 'health': return loadHealth();
+      case 'overview': return canViewMonitoring ? loadOverview() : Promise.resolve();
+      case 'audit': return (canViewAudit || canViewMonitoring) ? loadAuditLogs(auditFilters.page) : Promise.resolve();
+      case 'api': return canViewMonitoring ? loadApiRequests(apiFilters.page) : Promise.resolve();
+      case 'errors': return canViewMonitoring ? loadErrors(errorFilters.page) : Promise.resolve();
+      case 'security': return (canViewAudit || canViewMonitoring) ? loadSecurityEvents(secPage) : Promise.resolve();
+      case 'health': return canViewMonitoring ? loadHealth() : Promise.resolve();
       default: return Promise.resolve();
     }
-  }, [activeTab, auditFilters.page, apiFilters.page, errorFilters.page, secPage, loadOverview, loadAuditLogs, loadApiRequests, loadErrors, loadSecurityEvents, loadHealth]);
+  }, [activeTab, canViewMonitoring, canViewAudit, auditFilters.page, apiFilters.page, errorFilters.page, secPage, loadOverview, loadAuditLogs, loadApiRequests, loadErrors, loadSecurityEvents, loadHealth]);
 
   /* ----- Error resolution ----- */
 
   useEffect(() => { setResolutionNotes(''); }, [selectedError?.id]);
 
   const handleUpdateErrorStatus = useCallback(async (status: 'acknowledged' | 'resolved') => {
+    if (!canManage) {
+      showError('Permission Denied', 'You need system.monitoring.manage permission to modify system error status.');
+      return;
+    }
     if (!selectedError) return;
     if (status === 'resolved' && !resolutionNotes.trim()) {
       showError('Resolution notes required', 'Please add notes before marking the error resolved.');
@@ -551,11 +739,15 @@ export function SystemAuditMonitoringPage() {
     } finally {
       setResolvingError(false);
     }
-  }, [selectedError, resolutionNotes, errorFilters.page, loadErrors, loadOverview, showError, showSuccess]);
+  }, [canManage, selectedError, resolutionNotes, errorFilters.page, loadErrors, loadOverview, showError, showSuccess]);
 
   /* ----- Integrity + retention ----- */
 
   const handleVerifyIntegrity = useCallback(async () => {
+    if (!canVerifyIntegrity) {
+      showError('Permission Denied', 'You need system.audit.view permission to verify ledger integrity.');
+      return;
+    }
     setVerifyingIntegrity(true);
     try {
       const res = await apiClient.verifyAuditIntegrity();
@@ -572,9 +764,13 @@ export function SystemAuditMonitoringPage() {
     } finally {
       setVerifyingIntegrity(false);
     }
-  }, [showError, showSuccess]);
+  }, [canVerifyIntegrity, showError, showSuccess]);
 
   const handlePruneTelemetry = useCallback(async () => {
+    if (!canManage) {
+      showError('Permission Denied', 'You need system.monitoring.manage permission to execute retention cleanup.');
+      return;
+    }
     if (!window.confirm(`Prune API telemetry + resolved errors older than ${retentionDays} days? Business and security audit logs are excluded.`)) return;
     setPruningTelemetry(true);
     try {
@@ -591,16 +787,51 @@ export function SystemAuditMonitoringPage() {
     } finally {
       setPruningTelemetry(false);
     }
-  }, [retentionDays, activeTab, errorFilters.page, apiFilters.page, loadOverview, loadErrors, loadApiRequests, showError, showSuccess]);
+  }, [canManage, retentionDays, activeTab, errorFilters.page, apiFilters.page, loadOverview, loadErrors, loadApiRequests, showError, showSuccess]);
+
+  const handleResetTelemetry = useCallback(async () => {
+    if (!canManage) {
+      showError('Permission Denied', 'You need system.monitoring.manage permission to reset telemetry.');
+      return;
+    }
+    if (!window.confirm('WARNING: Are you sure you want to completely reset API request telemetry logs and resolved errors? This will wipe high-volume telemetry while preserving immutable business & audit records.')) {
+      return;
+    }
+    setResettingTelemetry(true);
+    try {
+      const res = await apiClient.resetMonitoringTelemetry();
+      if (res?.success) {
+        showSuccess('Telemetry Reset Complete', res.message || 'API request logs and resolved errors cleared.');
+        void loadOverview('', '');
+        if (activeTab === 'api') void loadApiRequests(1, '', '');
+        if (activeTab === 'errors') void loadErrors(1, '', '');
+      }
+    } catch (err: any) {
+      showError('Reset failed', err?.message || 'Failed to execute telemetry reset.');
+    } finally {
+      if (mountedRef.current) setResettingTelemetry(false);
+    }
+  }, [canManage, activeTab, loadOverview, loadApiRequests, loadErrors, showError, showSuccess]);
 
   /* ----- Export ----- */
 
   const handleExportAudit = useCallback(async () => {
+    if (!canExport) {
+      showError('Permission Denied', 'You need system.audit.export permission to export audit logs.');
+      return;
+    }
     setExportingAudit(true);
     try {
+      const exportParams: any = {};
+      if (dateFrom) exportParams.from = dateFrom;
+      if (dateTo) exportParams.to = dateTo;
+      if (auditFilters.module) exportParams.module = auditFilters.module;
+      if (auditFilters.status) exportParams.status = auditFilters.status;
+      if (auditFilters.search) exportParams.search = auditFilters.search;
+
       // Preferred path — server-side streaming export
       try {
-        const blob = await apiClient.exportAuditLogs();
+        const blob = await apiClient.exportAuditLogs(exportParams);
         downloadBlob(blob, `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`);
         showSuccess('Export complete', 'Audit logs exported.');
         return;
@@ -608,9 +839,9 @@ export function SystemAuditMonitoringPage() {
 
       // Fallback — use loaded state, or fetch fresh if empty
       let logs = auditLogs;
-      if (logs.length === 0) {
+      if (logs.length === 0 || dateFrom || dateTo || auditFilters.search || auditFilters.module) {
         try {
-          const res: any = await apiClient.getAuditLogs({ page: 1, per_page: 500 });
+          const res: any = await apiClient.getAuditLogs({ page: 1, per_page: 500, ...exportParams });
           logs = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
         } catch { /* */ }
       }
@@ -672,8 +903,12 @@ export function SystemAuditMonitoringPage() {
    * RENDER
    * ===================================================================== */
 
+  if (!canViewPage) {
+    return <PermissionDeniedPage />;
+  }
+
   return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-800 p-4 md:p-7">
+    <div className="min-h-full bg-[#f8fafc] text-slate-800 p-3 sm:p-4 lg:p-6 mx-auto w-full max-w-[1900px]">
       {/* Header */}
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div className="flex items-center gap-2.5">
@@ -702,22 +937,123 @@ export function SystemAuditMonitoringPage() {
             Refresh
           </Button>
 
-          <Button
-            variant="outline" size="sm"
-            onClick={handleExportAudit}
-            disabled={exportingAudit}
-            className="h-9 gap-1.5 text-xs text-slate-700 hover:bg-slate-50"
-            aria-label="Export audit logs as CSV"
-          >
-            <Download className={`h-3.5 w-3.5 text-slate-500 ${exportingAudit ? 'animate-bounce' : ''}`} />
-            {exportingAudit ? 'Exporting…' : 'Export CSV'}
-          </Button>
+          {canExport && (
+            <Button
+              variant="outline" size="sm"
+              onClick={handleExportAudit}
+              disabled={exportingAudit}
+              className="h-9 gap-1.5 text-xs text-slate-700 hover:bg-slate-50"
+              aria-label="Export audit logs as CSV"
+            >
+              <Download className={`h-3.5 w-3.5 text-slate-500 ${exportingAudit ? 'animate-bounce' : ''}`} />
+              {exportingAudit ? 'Exporting…' : 'Export CSV'}
+            </Button>
+          )}
+
+          {canManage && (
+            <Button
+              variant="outline" size="sm"
+              onClick={handleResetTelemetry}
+              disabled={resettingTelemetry}
+              className="h-9 gap-1.5 text-xs text-rose-700 border-rose-200 hover:bg-rose-50 hover:text-rose-800"
+              aria-label="Reset telemetry logs"
+              title="Reset/purge API request telemetry and resolved error logs"
+            >
+              <Trash2 className={`h-3.5 w-3.5 text-rose-600 ${resettingTelemetry ? 'animate-spin' : ''}`} />
+              {resettingTelemetry ? 'Resetting…' : 'Reset Logs'}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Date Filter & Operational Reset Bar */}
+      <div className="mb-5 rounded-xl border border-slate-200/90 bg-white p-3.5 shadow-xs">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          {/* Presets and Pickers */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mr-1">
+              <Calendar className="h-4 w-4 text-indigo-500" />
+              <span>Date Filter:</span>
+            </div>
+
+            {/* Quick Preset Buttons */}
+            <div className="flex flex-wrap items-center rounded-lg bg-slate-100 p-0.5 text-xs">
+              {(
+                [
+                  { id: '24h', label: 'Last 24h' },
+                  { id: 'today', label: 'Today' },
+                  { id: 'yesterday', label: 'Yesterday' },
+                  { id: '7d', label: '7 Days' },
+                  { id: '30d', label: '30 Days' },
+                  { id: 'custom', label: 'Custom' },
+                ] as const
+              ).map((preset) => {
+                const isActive = datePreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => handlePresetSelect(preset.id)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                      isActive
+                        ? 'bg-white text-indigo-700 shadow-xs font-semibold'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Date Inputs */}
+            <div className="flex flex-wrap items-center gap-1.5 ml-1">
+              <span className="text-[11px] text-slate-400">From</span>
+              <Input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => handleCustomDateChange(e.target.value, dateTo)}
+                className="h-8 w-34 text-xs font-mono bg-slate-50 border-slate-200"
+                aria-label="From date"
+              />
+              <span className="text-[11px] text-slate-400">To</span>
+              <Input
+                type="date"
+                value={dateTo}
+                onChange={(e) => handleCustomDateChange(dateFrom, e.target.value)}
+                className="h-8 w-34 text-xs font-mono bg-slate-50 border-slate-200"
+                aria-label="To date"
+              />
+            </div>
+          </div>
+
+          {/* Action Controls: Reset Button & Active Filters Badge */}
+          <div className="flex items-center gap-2 self-end lg:self-auto">
+            {activeFilterCount > 0 && (
+              <Badge variant="outline" className="text-[11px] font-normal bg-indigo-50/70 text-indigo-700 border-indigo-200">
+                <Filter className="mr-1 h-3 w-3 inline text-indigo-500" />
+                {activeFilterCount} active {activeFilterCount === 1 ? 'filter' : 'filters'}
+              </Badge>
+            )}
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleResetFilters}
+              disabled={resettingFilters}
+              className="h-8 gap-1.5 text-xs font-medium text-rose-700 border-rose-200 hover:bg-rose-50 hover:text-rose-800"
+              title="Reset all filters and dates back to live defaults"
+            >
+              <RotateCcw className={`h-3.5 w-3.5 text-rose-600 ${resettingFilters ? 'animate-spin' : ''}`} />
+              Reset Filters
+            </Button>
+          </div>
         </div>
       </div>
 
       {/* Tab Navigation */}
       <div className="mb-6 flex border-b border-slate-200 overflow-x-auto text-sm font-medium" role="tablist">
-        {TABS.map((tab) => {
+        {availableTabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
@@ -746,7 +1082,7 @@ export function SystemAuditMonitoringPage() {
         <div className="space-y-6" aria-live="polite">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
-              { label: 'API Requests (24h)', value: overviewData?.kpis?.total_requests?.toLocaleString() ?? '—', sub: `${overviewData?.kpis?.successful_requests ?? 0} ok`, subCls: 'text-emerald-600' },
+              { label: datePreset === '24h' && !dateFrom && !dateTo ? 'API Requests (24h)' : 'API Requests (Range)', value: overviewData?.kpis?.total_requests?.toLocaleString() ?? '—', sub: `${overviewData?.kpis?.successful_requests ?? 0} ok`, subCls: 'text-emerald-600' },
               { label: 'API Error Rate', value: `${overviewData?.kpis?.error_rate_percent ?? 0}%`, sub: `${overviewData?.kpis?.failed_requests ?? 0} failures`, subCls: 'text-rose-500' },
               { label: 'Avg Latency', value: `${overviewData?.kpis?.avg_duration_ms ?? 0} ms`, sub: `${overviewData?.kpis?.slow_requests ?? 0} slow (>500ms)`, subCls: 'text-amber-600' },
               { label: 'Security Events', value: overviewData?.kpis?.security_events ?? 0, sub: `${overviewData?.kpis?.failed_logins ?? 0} failed logins`, subCls: 'text-rose-500' },
@@ -779,8 +1115,8 @@ export function SystemAuditMonitoringPage() {
             <Card className="border-slate-200/80 lg:col-span-2 shadow-xs">
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm font-semibold text-slate-900 flex items-center justify-between">
-                  <span>24-Hour API Activity</span>
-                  <span className="text-xs font-normal text-slate-500">Hourly telemetry</span>
+                  <span>{datePreset === '24h' && !dateFrom && !dateTo ? '24-Hour API Activity' : 'API Activity Trend'}</span>
+                  <span className="text-xs font-normal text-slate-500">{datePreset === '24h' && !dateFrom && !dateTo ? 'Hourly telemetry' : 'Time-series telemetry'}</span>
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -899,9 +1235,14 @@ export function SystemAuditMonitoringPage() {
                   <option value="security">Security</option>
                   <option value="system">System</option>
                 </select>
-                <Button size="sm" onClick={() => applyAuditFilters({ search: auditFilters.search })}
-                  className="h-8 bg-slate-900 text-white text-xs hover:bg-slate-800">
-                  Filter
+                <Button
+                  size="sm"
+                  onClick={() => applyAuditFilters({ search: auditFilters.search })}
+                  className="h-8 w-8 p-0 bg-slate-900 text-white hover:bg-slate-800 shrink-0"
+                  aria-label="Apply filter"
+                  title="Apply filter"
+                >
+                  <Filter className="h-3.5 w-3.5" />
                 </Button>
               </div>
             </div>
@@ -1069,9 +1410,14 @@ export function SystemAuditMonitoringPage() {
                       <option key={c} value={c}>{c}</option>
                     ))}
                   </select>
-                  <Button size="sm" onClick={() => applyApiFilters({ search: apiFilters.search })}
-                    className="h-8 bg-slate-900 text-white text-xs hover:bg-slate-800">
-                    Filter
+                  <Button
+                    size="sm"
+                    onClick={() => applyApiFilters({ search: apiFilters.search })}
+                    className="h-8 w-8 p-0 bg-slate-900 text-white hover:bg-slate-800 shrink-0"
+                    aria-label="Apply filter"
+                    title="Apply filter"
+                  >
+                    <Filter className="h-3.5 w-3.5" />
                   </Button>
                 </div>
               </div>
@@ -1153,9 +1499,14 @@ export function SystemAuditMonitoringPage() {
                   <option value="acknowledged">Acknowledged</option>
                   <option value="resolved">Resolved</option>
                 </select>
-                <Button size="sm" onClick={() => applyErrorFilters({ search: errorFilters.search })}
-                  className="h-8 bg-slate-900 text-white text-xs hover:bg-slate-800">
-                  Filter
+                <Button
+                  size="sm"
+                  onClick={() => applyErrorFilters({ search: errorFilters.search })}
+                  className="h-8 w-8 p-0 bg-slate-900 text-white hover:bg-slate-800 shrink-0"
+                  aria-label="Apply filter"
+                  title="Apply filter"
+                >
+                  <Filter className="h-3.5 w-3.5" />
                 </Button>
               </div>
             </div>
@@ -1211,10 +1562,50 @@ export function SystemAuditMonitoringPage() {
       {activeTab === 'security' && (
         <Card className="border-slate-200/80 shadow-xs">
           <CardHeader className="pb-3 border-b border-slate-100">
-            <CardTitle className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <ShieldAlert className="h-5 w-5 text-rose-600" /> Security Incidents & Access Violations
-            </CardTitle>
-            <p className="text-xs text-slate-500">Auth anomalies, permission denials, brute-force attempts, sensitive credential changes</p>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <ShieldAlert className="h-5 w-5 text-rose-600" /> Security Incidents & Access Violations
+                </CardTitle>
+                <p className="text-xs text-slate-500">Auth anomalies, permission denials, brute-force attempts, sensitive credential changes</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-48 sm:w-60">
+                  <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                  <Input
+                    placeholder="Search event, user, IP…"
+                    value={secSearch}
+                    onChange={(e) => setSecSearch(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') void loadSecurityEvents(1, dateFrom, dateTo, secSearch, secStatus); }}
+                    className="h-8 pl-8 text-xs"
+                    aria-label="Search security events"
+                  />
+                </div>
+                <select
+                  value={secStatus}
+                  onChange={(e) => {
+                    setSecStatus(e.target.value);
+                    void loadSecurityEvents(1, dateFrom, dateTo, secSearch, e.target.value);
+                  }}
+                  className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
+                  aria-label="Filter by status"
+                >
+                  <option value="">All Statuses</option>
+                  <option value="denied">Denied</option>
+                  <option value="warning">Warning</option>
+                  <option value="success">Success</option>
+                </select>
+                <Button
+                  size="sm"
+                  onClick={() => void loadSecurityEvents(1, dateFrom, dateTo, secSearch, secStatus)}
+                  className="h-8 w-8 p-0 bg-slate-900 text-white hover:bg-slate-800 shrink-0"
+                  aria-label="Apply filter"
+                  title="Apply filter"
+                >
+                  <Filter className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">
@@ -1420,10 +1811,16 @@ export function SystemAuditMonitoringPage() {
                   </div>
                 </div>
               )}
-              <Button onClick={handleVerifyIntegrity} disabled={verifyingIntegrity}
-                className="bg-indigo-600 text-white hover:bg-indigo-700 text-xs h-9">
-                {verifyingIntegrity ? 'Verifying hashes…' : 'Run Chain Check'}
-              </Button>
+              {canVerifyIntegrity ? (
+                <Button onClick={handleVerifyIntegrity} disabled={verifyingIntegrity}
+                  className="bg-indigo-600 text-white hover:bg-indigo-700 text-xs h-9">
+                  {verifyingIntegrity ? 'Verifying hashes…' : 'Run Chain Check'}
+                </Button>
+              ) : (
+                <div className="text-xs text-slate-500 italic">
+                  Cryptographic verification requires <code>system.audit.view</code> permission.
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -1454,10 +1851,36 @@ export function SystemAuditMonitoringPage() {
                   ))}
                 </select>
               </div>
-              <Button variant="destructive" onClick={handlePruneTelemetry} disabled={pruningTelemetry}
-                className="text-xs h-9">
-                {pruningTelemetry ? 'Cleaning…' : 'Execute Retention Cleanup'}
-              </Button>
+
+              {canManage ? (
+                <>
+                  <Button variant="destructive" onClick={handlePruneTelemetry} disabled={pruningTelemetry}
+                    className="text-xs h-9">
+                    {pruningTelemetry ? 'Cleaning…' : 'Execute Retention Cleanup'}
+                  </Button>
+
+                  <div className="pt-4 mt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                      <div className="font-semibold text-slate-900">Immediate Telemetry Reset</div>
+                      <div className="text-[11px] text-slate-500">Wipe all transient API request logs & resolved errors now</div>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleResetTelemetry}
+                      disabled={resettingTelemetry}
+                      className="text-xs h-8 text-rose-700 border-rose-300 hover:bg-rose-50 hover:text-rose-800 gap-1.5 self-start sm:self-auto"
+                    >
+                      <RotateCcw className={`h-3.5 w-3.5 text-rose-600 ${resettingTelemetry ? 'animate-spin' : ''}`} />
+                      {resettingTelemetry ? 'Resetting…' : 'Reset All Telemetry'}
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-slate-500 italic bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                  Retention cleanup and telemetry purging require administrative <code>system.monitoring.manage</code> permission.
+                </div>
+              )}
             </CardContent>
           </Card>
         </div>
@@ -1594,36 +2017,47 @@ export function SystemAuditMonitoringPage() {
             </div>
           )}
 
-          <div className="space-y-2 pt-2 mt-4 border-t border-slate-100">
-            <label htmlFor="resolution-notes" className="font-semibold text-slate-800 block">
-              Resolution Notes <span className="text-rose-500">*</span>
-              <span className="text-slate-400 font-normal text-[11px]"> (required for "Resolved")</span>
-            </label>
-            <textarea
-              id="resolution-notes"
-              rows={2}
-              value={resolutionNotes}
-              onChange={(e) => setResolutionNotes(e.target.value)}
-              placeholder="e.g. Fixed null reference in migration / updated validation rule…"
-              disabled={resolvingError}
-              className="w-full rounded-lg border border-slate-200 p-2 text-xs text-slate-900 outline-none disabled:bg-slate-50"
-            />
-          </div>
+          {canManage ? (
+            <>
+              <div className="space-y-2 pt-2 mt-4 border-t border-slate-100">
+                <label htmlFor="resolution-notes" className="font-semibold text-slate-800 block">
+                  Resolution Notes <span className="text-rose-500">*</span>
+                  <span className="text-slate-400 font-normal text-[11px]"> (required for "Resolved")</span>
+                </label>
+                <textarea
+                  id="resolution-notes"
+                  rows={2}
+                  value={resolutionNotes}
+                  onChange={(e) => setResolutionNotes(e.target.value)}
+                  placeholder="e.g. Fixed null reference in migration / updated validation rule…"
+                  disabled={resolvingError}
+                  className="w-full rounded-lg border border-slate-200 p-2 text-xs text-slate-900 outline-none disabled:bg-slate-50"
+                />
+              </div>
 
-          <div className="pt-2 mt-4 flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex gap-2">
-              <Button size="sm" onClick={() => handleUpdateErrorStatus('acknowledged')} disabled={resolvingError}
-                className="bg-amber-600 text-white hover:bg-amber-700 text-xs h-8">
-                Acknowledge
-              </Button>
-              <Button size="sm" onClick={() => handleUpdateErrorStatus('resolved')}
-                disabled={resolvingError || !resolutionNotes.trim()}
-                className="bg-emerald-600 text-white hover:bg-emerald-700 text-xs h-8 disabled:opacity-50">
-                Mark Resolved
-              </Button>
+              <div className="pt-2 mt-4 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => handleUpdateErrorStatus('acknowledged')} disabled={resolvingError}
+                    className="bg-amber-600 text-white hover:bg-amber-700 text-xs h-8">
+                    Acknowledge
+                  </Button>
+                  <Button size="sm" onClick={() => handleUpdateErrorStatus('resolved')}
+                    disabled={resolvingError || !resolutionNotes.trim()}
+                    className="bg-emerald-600 text-white hover:bg-emerald-700 text-xs h-8 disabled:opacity-50">
+                    Mark Resolved
+                  </Button>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => setSelectedError(null)} className="text-xs">Close</Button>
+              </div>
+            </>
+          ) : (
+            <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between">
+              <span className="text-xs text-slate-500 italic">
+                Error resolution requires <code>system.monitoring.manage</code> permission.
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => setSelectedError(null)} className="text-xs">Close</Button>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => setSelectedError(null)} className="text-xs">Close</Button>
-          </div>
+          )}
         </ModalShell>
       )}
     </div>

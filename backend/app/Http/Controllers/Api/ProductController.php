@@ -63,7 +63,7 @@ class ProductController extends Controller
             ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
         );
 
-        $query = Product::with(['company', 'branch'])->orderBy('name');
+        $query = Product::with(['company:id,name', 'branch:id,name,company_id'])->orderBy('name');
         if ($scopedCompanyId !== null) {
             $query->where('company_id', $scopedCompanyId);
         }

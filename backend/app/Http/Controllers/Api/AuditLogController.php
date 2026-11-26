@@ -179,7 +179,7 @@ class AuditLogController extends Controller
             'Expires'             => '0',
         ];
 
-        return response()->stream(function () {
+        return response()->stream(function () use ($request) {
             $handle = fopen('php://output', 'w');
             fputcsv($handle, [
                 'Event ID', 'Timestamp', 'Module', 'Action', 'Status', 'User Name',
@@ -187,6 +187,10 @@ class AuditLogController extends Controller
             ]);
 
             AuditLog::query()
+                ->when($request->filled('module'), fn ($q) => $q->where('module', $request->input('module')))
+                ->when($request->filled('status'), fn ($q) => $q->where('status', $request->input('status')))
+                ->when($request->filled('from'), fn ($q) => $q->whereDate('created_at', '>=', $request->input('from')))
+                ->when($request->filled('to'), fn ($q) => $q->whereDate('created_at', '<=', $request->input('to')))
                 ->orderByDesc('created_at')
                 ->chunk(500, function ($logs) use ($handle) {
                     foreach ($logs as $log) {

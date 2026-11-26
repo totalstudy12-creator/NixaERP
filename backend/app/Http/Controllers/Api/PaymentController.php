@@ -24,16 +24,21 @@ class PaymentController extends Controller
      |  INDEX  —  returns ALL payments by default
      | ================================================================== */
 
+    private static ?array $paymentColumnsCache = null;
+
     /**
      * Display a listing of payments.
      *
-     * The React app filters, computes KPI totals, and exports client-side,
-     * so we return the full list by default. Pass ?per_page=N to opt into
-     * pagination.
+     * Optimized with selective eager loading and indexed lookups.
      */
     public function index(Request $request)
     {
-        $query = Payment::with(['company', 'invoice', 'branch', 'bankAccount']);
+        $query = Payment::with([
+            'company:id,name',
+            'invoice:id,invoice_no,customer_id,total_amount,status',
+            'branch:id,name,company_id',
+            'bankAccount:id,bank_name,account_name,account_number',
+        ]);
 
         /* ---------- Customer scoping ---------- */
         if ($request->filled('customer_id')) {
@@ -91,12 +96,18 @@ class PaymentController extends Controller
             ->orderByDesc('transaction_date')
             ->orderByDesc('id');
 
-        $perPage = (int) $request->input('per_page', 0);
-        if ($perPage > 0) {
-            return $query->paginate($perPage);
+        $perPageParam = $request->input('per_page');
+        if ($perPageParam === 'all' || $request->boolean('all')) {
+            return $query->limit(2000)->get();
         }
 
-        return $query->get();
+        $perPage = (int) $perPageParam;
+        if ($perPage > 0) {
+            return $query->paginate(min($perPage, 500));
+        }
+
+        // Return up to 1000 records for fast single-call client-side tables
+        return $query->limit(1000)->get();
     }
 
     /* ==================================================================
@@ -128,7 +139,7 @@ class PaymentController extends Controller
 
         // Inherit branch_id and customer_id from the invoice when not provided.
         if (! empty($data['invoice_id'])) {
-            $inv = Invoice::find($data['invoice_id']);
+            $inv = Invoice::findOrFail($data['invoice_id']); TenantContext::authorize($inv);
             if ($inv) {
                 if (empty($data['branch_id'])) {
                     $data['branch_id'] = $inv->branch_id;
@@ -155,7 +166,7 @@ class PaymentController extends Controller
         if ($scopedCompanyId !== null) {
             $data['company_id'] = $scopedCompanyId;
         }
-        if ($scopedBranchId !== null && empty($data['branch_id'])) {
+        if ($scopedBranchId !== null) {
             $data['branch_id'] = $scopedBranchId;
         }
 
@@ -210,7 +221,7 @@ class PaymentController extends Controller
         ]);
 
         if (! empty($data['invoice_id'])) {
-            $inv = Invoice::find($data['invoice_id']);
+            $inv = Invoice::findOrFail($data['invoice_id']); TenantContext::authorize($inv);
             if ($inv) {
                 if (empty($data['branch_id'])) {
                     $data['branch_id'] = $inv->branch_id;
@@ -405,14 +416,17 @@ class PaymentController extends Controller
 
     private function applyCustomerFilter($query, int $customerId): void
     {
-        try {
-            $columns = Schema::getColumnListing('payments');
-        } catch (Throwable $e) {
-            Log::warning('Payment index: unable to inspect payments table', [
-                'error' => $e->getMessage(),
-            ]);
-            return;
+        if (self::$paymentColumnsCache === null) {
+            try {
+                self::$paymentColumnsCache = Schema::getColumnListing('payments');
+            } catch (Throwable $e) {
+                Log::warning('Payment index: unable to inspect payments table', [
+                    'error' => $e->getMessage(),
+                ]);
+                self::$paymentColumnsCache = [];
+            }
         }
+        $columns = self::$paymentColumnsCache;
 
         $directFkCandidates = [
             'customer_id',

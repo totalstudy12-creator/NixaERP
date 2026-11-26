@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Carbon\Carbon;
 use Illuminate\Validation\ValidationException;
@@ -102,13 +103,17 @@ class NotificationController extends Controller
     public function unreadCount(Request $request)
     {
         $user = $request->user();
-        $query = DB::table('notifications')
-            ->where('notifiable_type', User::class)
-            ->where('notifiable_id', $user->id)
-            ->whereNull('read_at')
-            ->whereNull('archived_at');
-        $this->applyNotificationScope($query, $user);
-        $count = $query->count();
+        $cacheKey = "user_notif_unread_{$user->id}";
+
+        $count = Cache::remember($cacheKey, 5, function () use ($user) {
+            $query = DB::table('notifications')
+                ->where('notifiable_type', User::class)
+                ->where('notifiable_id', $user->id)
+                ->whereNull('read_at')
+                ->whereNull('archived_at');
+            $this->applyNotificationScope($query, $user);
+            return (int) $query->count();
+        });
 
         return response()->json([
             'success' => true,
@@ -163,6 +168,7 @@ class NotificationController extends Controller
         $query = DB::table('notifications')->where('id', $id);
         $this->applyNotificationScope($query, $user);
         $query->update(['read_at' => now()]);
+        Cache::forget("user_notif_unread_{$user->id}");
 
         return response()->json([
             'success' => true,
@@ -196,6 +202,7 @@ class NotificationController extends Controller
         $updated = $query->update(['read_at' => null, 'updated_at' => now()]);
 
         abort_unless($updated, 404, 'Notification not found.');
+        Cache::forget("user_notif_unread_{$request->user()->id}");
 
         return response()->json(['success' => true, 'data' => ['id' => (int) $id, 'read' => false]]);
     }
@@ -242,6 +249,7 @@ class NotificationController extends Controller
             ->whereNull('archived_at');
         $this->applyNotificationScope($query, $user);
         $query->update(['read_at' => now()]);
+        Cache::forget("user_notif_unread_{$user->id}");
 
         return response()->json([
             'success' => true,

@@ -4,21 +4,60 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 class EmployeeController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        return Employee::with(['company', 'branch', 'reportingManager'])
-            ->orderBy('first_name')
-            ->paginate(15);
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
+        $query = Employee::with(['company', 'branch', 'reportingManager']);
+
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
+        }
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
+        }
+
+        if ($request->filled('department_id') && $request->input('department_id') !== 'all') {
+            $query->where('department_id', (int) $request->input('department_id'));
+        }
+
+        if ($request->filled('search')) {
+            $s = trim($request->input('search'));
+            $query->where(function ($q) use ($s) {
+                $q->where('first_name', 'like', "%{$s}%")
+                  ->orWhere('last_name', 'like', "%{$s}%")
+                  ->orWhere('employee_code', 'like', "%{$s}%")
+                  ->orWhere('email', 'like', "%{$s}%");
+            });
+        }
+
+        $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
+        return $query->orderBy('first_name')->paginate($perPage);
     }
 
     public function store(Request $request)
     {
         $data = $request->validate($this->validationRules());
+
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($data['company_id']) ? (int) $data['company_id'] : null,
+            isset($data['branch_id']) ? (int) $data['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null) {
+            $data['branch_id'] = $scopedBranchId;
+        }
 
         $employee = Employee::create($data);
 
@@ -27,12 +66,25 @@ class EmployeeController extends Controller
 
     public function show(Employee $employee)
     {
+        TenantContext::authorize($employee);
         return $employee->load(['company', 'branch', 'reportingManager']);
     }
 
     public function update(Request $request, Employee $employee)
     {
+        TenantContext::authorize($employee);
         $data = $request->validate($this->validationRules($employee->id));
+
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($data['company_id']) ? (int) $data['company_id'] : null,
+            isset($data['branch_id']) ? (int) $data['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null) {
+            $data['branch_id'] = $scopedBranchId;
+        }
 
         $employee->update($data);
 
@@ -41,6 +93,7 @@ class EmployeeController extends Controller
 
     public function destroy(Employee $employee)
     {
+        TenantContext::authorize($employee);
         $employee->delete();
         return response()->noContent();
     }

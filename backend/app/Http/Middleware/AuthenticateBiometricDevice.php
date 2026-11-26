@@ -11,7 +11,7 @@ class AuthenticateBiometricDevice
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $token = $request->bearerToken();
+        $token = $request->bearerToken() ?? $request->header('X-Device-Token');
         if (! $token) {
             return response()->json(['message' => 'Unauthenticated device.'], Response::HTTP_UNAUTHORIZED);
         }
@@ -24,7 +24,7 @@ class AuthenticateBiometricDevice
             return response()->json(['message' => 'Unauthenticated device.'], Response::HTTP_UNAUTHORIZED);
         }
 
-        $requestedUid = $request->input('device_uid');
+        $requestedUid = $request->input('device_uid') ?? $request->header('X-Device-UID');
         $routeDevice = $request->route('device');
         $requestedDeviceId = $routeDevice instanceof BiometricDevice
             ? (int) $routeDevice->getKey()

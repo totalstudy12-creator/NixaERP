@@ -68,10 +68,51 @@ class TwoFactorController extends Controller
             );
         }
 
+        $assignmentCheck = \App\Services\TenantContext::validateUserAssignment($user);
+        if (!$assignmentCheck['valid']) {
+            \App\Services\AuditLogger::log(
+                'Authentication',
+                '2FA Tenant Assignment Validation Failed',
+                'warning',
+                "2FA login blocked for {$user->email}: {$assignmentCheck['message']}",
+                'User',
+                $user->id,
+                ['company_id' => $user->company_id, 'branch_id' => $user->branch_id],
+                null,
+                $assignmentCheck['code'],
+                $user,
+                $request
+            );
+
+            return response()->json([
+                'message' => $assignmentCheck['message'],
+                'error_code' => $assignmentCheck['code'],
+            ], Response::HTTP_FORBIDDEN);
+        }
+
         $challenge->forceFill(['consumed_at' => now()])->save();
 
         $expiresAt = now()->addDays(7);
         $token = $user->createToken('auth-token', ['*'], $expiresAt);
+
+        // Record User Session
+        \App\Models\UserSession::create([
+            'user_id'           => $user->id,
+            'sanctum_token_id'  => $token->accessToken->id,
+            'session_id'        => \Illuminate\Support\Str::random(40),
+            'active_company_id' => $user->company_id,
+            'active_branch_id'  => $user->branch_id,
+            'ip_address'        => $request->ip() ?: '127.0.0.1',
+            'user_agent'        => mb_substr((string) $request->userAgent(), 0, 1000),
+            'device_name'       => 'Desktop (2FA Verified)',
+            'device_type'       => 'Desktop',
+            'browser'           => 'Browser',
+            'platform'          => 'OS',
+            'location'          => $user->location,
+            'last_activity_at'  => now(),
+            'expires_at'        => $expiresAt,
+            'is_active'         => true,
+        ]);
 
         return response()->json([
             'access_token' => $token->plainTextToken,

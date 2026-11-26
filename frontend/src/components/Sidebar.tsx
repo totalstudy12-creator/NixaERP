@@ -21,7 +21,9 @@ import {
   FiZap,
   FiShield,
   FiCpu,
+  FiServer,
   FiActivity,
+  FiClock,
   FiBarChart2,
   FiDatabase,
   FiCornerUpLeft,
@@ -38,16 +40,14 @@ import {
   FiRepeat,
   FiPieChart,
   FiUserCheck,
-  FiUserMinus,
   FiCheckSquare,
   FiMessageCircle,
   FiHelpCircle,
   FiSettings,
   FiGrid,
-  FiPlusCircle,
-  FiTrendingDown,
 } from 'react-icons/fi';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePermission } from '../hooks/usePermission';
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -57,6 +57,8 @@ interface MenuItem {
   icon: React.ElementType;
   label: string;
   path: string;
+  permissions?: string[];
+  badge?: string;
 }
 
 interface MenuSection {
@@ -70,130 +72,130 @@ interface SidebarProps {
 }
 
 /* ------------------------------------------------------------------ */
-/* Constants                                                           */
+/* Constants & Master Menu Definitions                                 */
 /* ------------------------------------------------------------------ */
 
-const SECTIONS_STORAGE_KEY = 'sidebar-sections-v3';
-const FAVORITES_STORAGE_KEY = 'sidebar-favorites-v3';
+const SECTIONS_STORAGE_KEY = 'sidebar-sections-v4';
+const FAVORITES_STORAGE_KEY = 'sidebar-favorites-v4';
 
-const menuSections: MenuSection[] = [
+const rawMenuSections: MenuSection[] = [
   {
     title: 'Main',
     items: [
-      { icon: FiHome, label: 'Dashboard', path: '/dashboard' },
-      { icon: FiGrid, label: 'Point of Sale', path: '/pos' },
+      { icon: FiHome, label: 'Dashboard', path: '/dashboard', permissions: ['dashboard.view', 'view dashboard'] },
+      { icon: FiGrid, label: 'Point of Sale', path: '/pos', permissions: ['pos.view', 'view pos', 'create invoices'], badge: 'POS' },
       { icon: FiCalendar, label: 'Calendar', path: '/calendar' },
     ],
   },
   {
     title: 'CRM',
     items: [
-      { icon: FiTarget, label: 'Leads', path: '/leads' },
-      { icon: FiUsers, label: 'Contacts', path: '/contacts' },
-      { icon: FiTrendingUp, label: 'Opportunities', path: '/opportunities' },
-      { icon: FiMail, label: 'Campaigns', path: '/campaigns' },
-      { icon: FiFilePlus, label: 'Quotations', path: '/quotations' },
+      { icon: FiTarget, label: 'Leads', path: '/leads', permissions: ['customers.view', 'view customers'] },
+      { icon: FiUsers, label: 'Contacts', path: '/contacts', permissions: ['customers.view', 'view customers'] },
+      { icon: FiTrendingUp, label: 'Opportunities', path: '/opportunities', permissions: ['customers.view', 'view customers'] },
+      { icon: FiMail, label: 'Campaigns', path: '/campaigns', permissions: ['marketing.view', 'view marketing posts'] },
+      { icon: FiFilePlus, label: 'Quotations', path: '/quotations', permissions: ['quotations.view', 'view sales quotations'] },
     ],
   },
   {
-    title: 'Sales & CRM',
+    title: 'Sales & Masters',
     items: [
-      { icon: FiBox, label: 'Companies', path: '/companies' },
-      { icon: FiMapPin, label: 'Branches', path: '/branches' },
-      { icon: FiPackage, label: 'Warehouses', path: '/warehouses' },
-      { icon: FiUsers, label: 'Customers', path: '/customers' },
-      { icon: FiUsers, label: 'Dealers', path: '/dealers' },
-      { icon: FiPackage, label: 'Suppliers', path: '/suppliers' },
+      { icon: FiBox, label: 'Companies', path: '/companies', permissions: ['companies.view', 'view companies'] },
+      { icon: FiMapPin, label: 'Branches', path: '/branches', permissions: ['branches.view', 'view branches'] },
+      { icon: FiPackage, label: 'Warehouses', path: '/warehouses', permissions: ['warehouses.view', 'view warehouses', 'wms.warehouses.view'] },
+      { icon: FiUsers, label: 'Customers', path: '/customers', permissions: ['customers.view', 'view customers'] },
+      { icon: FiUsers, label: 'Dealers', path: '/dealers', permissions: ['dealers.view', 'view dealers'] },
+      { icon: FiPackage, label: 'Suppliers', path: '/suppliers', permissions: ['suppliers.view', 'view suppliers'] },
     ],
   },
   {
-    title: 'Sales & Operations',
+    title: 'Sales & Purchases',
     items: [
-      { icon: FiShoppingCart, label: 'Orders', path: '/orders' },
-      { icon: FiFileText, label: 'Sales', path: '/invoices' },
-      { icon: FiCornerUpLeft, label: 'Sales Invoice Return', path: '/sales-invoice-returns' },
-      { icon: FiRotateCcw, label: 'Credit Notes', path: '/credit-notes' },
-      { icon: FiBriefcase, label: 'Purchase', path: '/purchases' },
-      { icon: FiRotateCcw, label: 'Purchase Returns', path: '/purchase-returns' },
-      { icon: FiDollarSign, label: 'Payments', path: '/payments' },
-      { icon: FiCreditCard, label: 'Bank & Cash', path: '/bank-cash' },
-      { icon: FiDollarSign, label: 'Cash Drawer', path: '/cash-drawer' },
+      { icon: FiShoppingCart, label: 'Orders', path: '/orders', permissions: ['orders.view', 'view orders'] },
+      { icon: FiFileText, label: 'Sales Invoices', path: '/invoices', permissions: ['invoices.view', 'view invoices'] },
+      { icon: FiCornerUpLeft, label: 'Sales Invoice Return', path: '/sales-invoice-returns', permissions: ['sales.returns.view', 'view sales returns'] },
+      { icon: FiRotateCcw, label: 'Credit Notes', path: '/credit-notes', permissions: ['invoices.view', 'view invoices'] },
+      { icon: FiBriefcase, label: 'Purchase Invoices', path: '/purchases', permissions: ['purchases.view', 'view purchase invoices'] },
+      { icon: FiRotateCcw, label: 'Purchase Returns', path: '/purchase-returns', permissions: ['purchases.view', 'view purchase invoices'] },
+    ],
+  },
+  {
+    title: 'Finance & Accounts',
+    items: [
+      { icon: FiDollarSign, label: 'Payments', path: '/payments', permissions: ['payments.view', 'view payments'] },
+      { icon: FiCreditCard, label: 'Bank & Cash', path: '/bank-cash', permissions: ['accounts.view', 'view accounting accounts'] },
+      { icon: FiDollarSign, label: 'Cash Drawer', path: '/cash-drawer', permissions: ['finance.cash_drawer.view', 'view accounting accounts'] },
+      { icon: FiDollarSign, label: 'Income & Expenses', path: '/income-expenses', permissions: ['income_expenses.view', 'view payments'] },
+      { icon: FiPieChart, label: 'Budgets', path: '/budgets', permissions: ['accounts.view', 'view accounting accounts'] },
+      { icon: FiBarChart2, label: 'Reports', path: '/reports', permissions: ['reports.view', 'view reports'] },
     ],
   },
   {
     title: 'Logistics & Delivery',
     items: [
-      { icon: FiTruck, label: 'Delivery Dashboard', path: '/deliveries' },
-      { icon: FiPackage, label: 'Delivery Orders', path: '/deliveries/orders' },
-      { icon: FiMapPin, label: 'Route Planning', path: '/deliveries/routes' },
-      { icon: FiTruck, label: 'Carrier Trips', path: '/deliveries/trips' },
-      { icon: FiCheckSquare, label: 'Loading Checklist', path: '/deliveries/loading' },
-      { icon: FiDollarSign, label: 'Transport Costs', path: '/deliveries/costs' },
-      { icon: FiTruck, label: 'Carrier Vehicles', path: '/deliveries/vehicles' },
-      { icon: FiUserCheck, label: 'Carrier Drivers', path: '/deliveries/drivers' },
-      { icon: FiCalendar, label: 'Delivery Calendar', path: '/deliveries/calendar' },
-      { icon: FiFileText, label: 'Delivery Reports', path: '/deliveries/reports' },
+      { icon: FiTruck, label: 'Delivery Dashboard', path: '/deliveries', permissions: ['delivery.orders.view', 'view delivery orders'] },
+      { icon: FiPackage, label: 'Delivery Orders', path: '/deliveries/orders', permissions: ['delivery.orders.view', 'view delivery orders'] },
+      { icon: FiMapPin, label: 'Route Planning', path: '/deliveries/routes', permissions: ['delivery.routes.view', 'view delivery routes'] },
+      { icon: FiTruck, label: 'Carrier Trips', path: '/deliveries/trips', permissions: ['delivery.trips.view', 'view delivery trips'] },
+      { icon: FiCheckSquare, label: 'Loading Checklist', path: '/deliveries/loading', permissions: ['delivery.loading.view', 'view delivery loading'] },
+      { icon: FiDollarSign, label: 'Transport Costs', path: '/deliveries/costs', permissions: ['delivery.costs.view', 'view delivery costs'] },
+      { icon: FiTruck, label: 'Carrier Vehicles', path: '/deliveries/vehicles', permissions: ['delivery.vehicles.view', 'view delivery vehicles'] },
+      { icon: FiUserCheck, label: 'Carrier Drivers', path: '/deliveries/drivers', permissions: ['delivery.drivers.view', 'view delivery drivers'] },
+      { icon: FiCalendar, label: 'Delivery Calendar', path: '/deliveries/calendar', permissions: ['delivery.orders.view', 'view delivery orders'] },
+      { icon: FiFileText, label: 'Delivery Reports', path: '/deliveries/reports', permissions: ['delivery.reports.view', 'view delivery reports'] },
     ],
   },
   {
-    title: 'Inventory',
+    title: 'Inventory & Stock',
     items: [
-      { icon: FiTrendingUp, label: 'Inventory', path: '/inventory' },
-      { icon: FiRepeat, label: 'Stock Transfers', path: '/stock-transfers' },
-      { icon: FiAward, label: 'Brands', path: '/brands' },
-    ],
-  },
-  {
-    title: 'Finance',
-    items: [
-     { icon: FiDollarSign, label: 'Cash Drawer', path: '/cash-drawer' },
-      { icon: FiDollarSign, label: 'Income & Expenses', path: '/income-expenses' },
-      { icon: FiPieChart, label: 'Budgets', path: '/budgets' },
-      { icon: FiBarChart2, label: 'Reports', path: '/reports' },
+      { icon: FiTrendingUp, label: 'Stock & Inventory', path: '/inventory', permissions: ['inventory.view', 'view inventory', 'view products'] },
+      { icon: FiRepeat, label: 'Stock Transfers', path: '/stock-transfers', permissions: ['inventory.view', 'view inventory', 'wms.stock.transfer.view'] },
+      { icon: FiAward, label: 'Brands', path: '/brands', permissions: ['inventory.view', 'view products'] },
     ],
   },
   {
     title: 'People & HR',
     items: [
-      { icon: FiUsers, label: 'Employees', path: '/employees' },
-      { icon: FiCalendar, label: 'Attendance', path: '/attendance' },
-      { icon: FiCreditCard, label: 'Payroll', path: '/payroll' },
-      { icon: FiUsers, label: 'HR Payroll', path: '/hr-payroll' },
-      { icon: FiUserCheck, label: 'Recruitment', path: '/recruitment' },
+      { icon: FiUsers, label: 'Employees', path: '/employees', permissions: ['employees.view', 'view employees'] },
+      { icon: FiCalendar, label: 'Attendance', path: '/attendance', permissions: ['attendance.view', 'view attendance'] },
+      { icon: FiServer, label: 'Biometric Devices', path: '/hr/biometric-devices', permissions: ['biometric.devices.view', 'view attendance', 'view biometric devices'] },
+      { icon: FiCreditCard, label: 'Payroll', path: '/payroll', permissions: ['payroll.view', 'view payroll'] },
+      { icon: FiUsers, label: 'HR Payroll', path: '/hr-payroll', permissions: ['payroll.view', 'view hr'] },
+      { icon: FiUserCheck, label: 'Recruitment', path: '/recruitment', permissions: ['employees.view', 'view employees'] },
     ],
   },
   {
     title: 'Projects & Support',
     items: [
-      { icon: FiCheckSquare, label: 'Project Boards', path: '/project-boards' },
-      { icon: FiMessageCircle, label: 'Support Tickets', path: '/tickets' },
+      { icon: FiCheckSquare, label: 'Project Boards', path: '/project-boards', permissions: ['operations.view', 'view settings'] },
+      { icon: FiMessageCircle, label: 'Support Tickets', path: '/tickets', permissions: ['operations.view', 'view settings'] },
       { icon: FiHelpCircle, label: 'Knowledge Base', path: '/knowledge-base' },
     ],
   },
   {
-    title: 'Extensions',
+    title: 'Extensions & AI',
     items: [
-      { icon: FiBookOpen, label: 'Marketing', path: '/marketing' },
-      { icon: FiCpu, label: 'Automation', path: '/automation' },
-      { icon: FiShield, label: 'Security', path: '/security' },
-      { icon: FiZap, label: 'AI Assistant', path: '/ai-assistant' },
+      { icon: FiBookOpen, label: 'Marketing', path: '/marketing', permissions: ['marketing.view', 'view marketing dashboard'] },
+      { icon: FiCpu, label: 'Automation', path: '/automation', permissions: ['settings.view', 'view settings'] },
+      { icon: FiShield, label: 'Security', path: '/security', permissions: ['security.view', 'view security'] },
+      { icon: FiZap, label: 'AI Assistant', path: '/ai-assistant', permissions: ['ai.view', 'view ai assistant insights'], badge: 'AI' },
     ],
   },
   {
-    title: 'System',
+    title: 'System & Admin',
     items: [
-      { icon: FiFolder, label: 'Media Library', path: '/media-library' },
-      { icon: FiUserPlus, label: 'User Roles', path: '/user-roles' },
-      { icon: FiClipboard, label: 'Audit Logs', path: '/audit-logs' },
-      { icon: FiActivity, label: 'System Audit & Monitoring', path: '/system/audit-monitoring' },
-      { icon: FiDatabase, label: 'Backup / Restore', path: '/backup-restore' },
-      { icon: FiSettings, label: 'Settings', path: '/settings' },
+      { icon: FiFolder, label: 'Media Library', path: '/media-library', permissions: ['files.view', 'view uploads'] },
+      { icon: FiUserPlus, label: 'User Roles', path: '/user-roles', permissions: ['users.view', 'view users', 'security.roles.view'] },
+      { icon: FiClipboard, label: 'Audit Logs', path: '/audit-logs', permissions: ['audit.view', 'view audit logs'] },
+      { icon: FiActivity, label: 'System Audit & Monitoring', path: '/system/audit-monitoring', permissions: ['system.monitoring.view', 'system.audit.view', 'audit_logs.view', 'view health'] },
+      { icon: FiDatabase, label: 'Backup / Restore', path: '/backup-restore', permissions: ['backup.view', 'view backups'] },
+      { icon: FiSettings, label: 'Settings', path: '/settings', permissions: ['settings.view', 'view settings'] },
     ],
   },
 ];
 
 /* ------------------------------------------------------------------ */
-/* LocalStorage helpers                                                */
+/* LocalStorage Helpers                                               */
 /* ------------------------------------------------------------------ */
 
 function readStoredSectionState(): Record<string, boolean> {
@@ -219,18 +221,38 @@ function readStoredFavorites(): string[] {
 }
 
 /* ------------------------------------------------------------------ */
-/* Sidebar component                                                   */
+/* Sidebar Component                                                   */
 /* ------------------------------------------------------------------ */
 
 export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
   const location = useLocation();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const { canAny, isSuperAdmin } = usePermission();
 
   const [search, setSearch] = useState('');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() =>
-    readStoredSectionState(),
+    readStoredSectionState()
   );
   const [favorites, setFavorites] = useState<string[]>(() => readStoredFavorites());
+
+  /* -------------------- RBAC Filtering -------------------- */
+
+  const authorizedSections = useMemo<MenuSection[]>(() => {
+    return rawMenuSections
+      .map((section) => {
+        const allowedItems = section.items.filter((item) => {
+          if (isSuperAdmin) return true;
+          if (!item.permissions || item.permissions.length === 0) return true;
+          return canAny(item.permissions);
+        });
+
+        return {
+          ...section,
+          items: allowedItems,
+        };
+      })
+      .filter((section) => section.items.length > 0);
+  }, [canAny, isSuperAdmin]);
 
   /* -------------------- Effects -------------------- */
 
@@ -241,17 +263,6 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        searchInputRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, []);
 
   useEffect(() => {
     try {
@@ -270,42 +281,44 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
   }, [favorites]);
 
   useEffect(() => {
-    const sectionWithActive = menuSections.find((s) =>
-      s.items.some((i) => i.path === location.pathname),
+    const sectionWithActive = authorizedSections.find((s) =>
+      s.items.some((i) => i.path === location.pathname)
     );
     if (!sectionWithActive) return;
     setCollapsed((prev) =>
-      prev[sectionWithActive.title] ? { ...prev, [sectionWithActive.title]: false } : prev,
+      prev[sectionWithActive.title] ? { ...prev, [sectionWithActive.title]: false } : prev
     );
-  }, [location.pathname]);
+  }, [location.pathname, authorizedSections]);
 
-  /* -------------------- Derived -------------------- */
+  /* -------------------- Filtered by search -------------------- */
 
   const filteredSections = useMemo<MenuSection[]>(() => {
     const term = search.trim().toLowerCase();
-    if (!term) return menuSections;
-    return menuSections
+    if (!term) return authorizedSections;
+    return authorizedSections
       .map((section) => ({
         ...section,
         items: section.items.filter((item) => item.label.toLowerCase().includes(term)),
       }))
       .filter((section) => section.items.length > 0);
-  }, [search]);
+  }, [search, authorizedSections]);
 
   const favoriteItems = useMemo<MenuItem[]>(() => {
-    const all = menuSections.flatMap((s) => s.items);
+    const all = authorizedSections.flatMap((s) => s.items);
     return favorites
       .map((path) => all.find((i) => i.path === path))
       .filter((i): i is MenuItem => Boolean(i));
-  }, [favorites]);
+  }, [favorites, authorizedSections]);
 
   const activePath = location.pathname;
   const isSearching = search.trim().length > 0;
 
   /* -------------------- Handlers -------------------- */
 
-  const handleOverlayClick = useCallback(() => {
-    if (onClose) onClose();
+  const handleLinkClick = useCallback(() => {
+    if (window.innerWidth < 768 && onClose) {
+      onClose();
+    }
   }, [onClose]);
 
   const toggleSection = useCallback((title: string) => {
@@ -314,7 +327,7 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
 
   const toggleFavorite = useCallback((path: string) => {
     setFavorites((prev) =>
-      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path],
+      prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path]
     );
   }, []);
 
@@ -322,83 +335,80 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
 
   return (
     <>
-      {/* Mobile overlay */}
+      {/* Mobile Backdrop Overlay */}
       <div
-        className={`fixed inset-0 z-40 bg-black/50 transition-opacity duration-300 md:hidden ${
+        className={`fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm transition-opacity duration-300 md:hidden ${
           isOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
         }`}
-        onClick={handleOverlayClick}
+        onClick={onClose}
         aria-hidden="true"
       />
 
-      {/* Sidebar */}
+      {/* Sidebar Drawer */}
       <aside
-        className={`fixed bottom-0 left-0 top-20 z-50 flex w-72 transform flex-col bg-slate-950 text-slate-200 shadow-[4px_0_24px_-8px_rgba(0,0,0,0.4)] transition-transform duration-300 ease-in-out ${
+        className={`fixed bottom-0 left-0 top-0 md:top-16 z-50 md:z-30 flex w-72 transform flex-col bg-slate-950 text-slate-200 border-r border-slate-800/80 shadow-[4px_0_24px_-8px_rgba(0,0,0,0.5)] transition-transform duration-300 ease-in-out ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
         aria-label="Main navigation"
       >
-        {/* ─────────── Header ─────────── */}
-        <div className="border-b border-slate-800 px-4 py-4">
-          <div className="mb-3 flex items-center justify-between gap-3 md:hidden">
+        {/* Mobile Header */}
+        <div className="border-b border-slate-800/80 px-4 py-3 md:hidden">
+          <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="grid h-10 w-10 place-items-center rounded-2xl bg-indigo-600 text-sm font-black text-white">
+              <div className="grid h-8 w-8 place-items-center rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-500 text-xs font-black text-white shadow-sm">
                 OS
               </div>
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-white">Business OS</p>
-                <p className="truncate text-[10px] uppercase tracking-[0.14em] text-slate-500">
-                  Admin workspace
-                </p>
+                <p className="truncate text-xs font-bold text-white">RaptorERP</p>
+                <p className="truncate text-[10px] text-slate-400">Navigation Menu</p>
               </div>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="grid h-9 w-9 place-items-center rounded-xl text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white"
               aria-label="Close sidebar"
             >
-              <FiX size={18} />
+              <FiX size={16} />
             </button>
           </div>
+        </div>
 
-          {/* Search */}
+        {/* Quick Menu Filter Search */}
+        <div className="border-b border-slate-800/80 px-3 py-2.5">
           <div className="relative">
             <FiSearch
               className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
-              size={14}
+              size={13}
             />
             <input
               ref={searchInputRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search menu…"
+              placeholder="Filter menu…"
               autoComplete="off"
               spellCheck={false}
-              className="h-10 w-full rounded-xl border border-slate-800 bg-slate-900 pl-9 pr-12 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-indigo-500 focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500/20"
+              className="h-8.5 w-full rounded-xl border border-slate-800/90 bg-slate-900/80 pl-8.5 pr-8 text-xs text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-indigo-500 focus:bg-slate-900 focus:ring-2 focus:ring-indigo-500/20"
             />
             {isSearching ? (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md text-slate-400 transition hover:bg-slate-800 hover:text-white"
-                aria-label="Clear search"
+                className="absolute right-2 top-1/2 grid h-5 w-5 -translate-y-1/2 place-items-center rounded-md text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                aria-label="Clear filter"
               >
-                <FiX size={12} />
+                <FiX size={11} />
               </button>
-            ) : (
-              <span className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 items-center gap-0.5 rounded-md border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-[9px] font-medium text-slate-400 md:flex">
-                <FiCommand size={9} /> K
-              </span>
-            )}
+            ) : null}
           </div>
         </div>
 
-        {/* ─────────── Scrollable nav ─────────── */}
-        <nav className="flex-1 overflow-y-auto px-2.5 py-3 [scrollbar-width:thin] [scrollbar-color:#334155_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-700 [&::-webkit-scrollbar-thumb:hover]:bg-slate-600">
-          {/* Favorites */}
+        {/* Scrollable Navigation List */}
+        <nav className="flex-1 overflow-y-auto px-2 py-3 [scrollbar-width:thin] [scrollbar-color:#334155_transparent] [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-700">
+          {/* Favorites Section */}
           {!isSearching && favoriteItems.length > 0 && (
             <div className="mb-3 space-y-0.5">
-              <div className="flex items-center gap-1.5 px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-400">
+              <div className="flex items-center gap-1.5 px-3 pb-1 text-[10px] font-bold uppercase tracking-[0.16em] text-amber-400">
                 <FiStar size={10} fill="currentColor" />
                 Favorites
               </div>
@@ -409,6 +419,7 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
                   isActive={activePath === item.path}
                   isFavorite={true}
                   onToggleFavorite={toggleFavorite}
+                  onClick={handleLinkClick}
                   accent="amber"
                 />
               ))}
@@ -417,42 +428,42 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
 
           {/* Empty search state */}
           {filteredSections.length === 0 && (
-            <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
-              <div className="grid h-12 w-12 place-items-center rounded-2xl bg-slate-900">
-                <FiSearch className="h-5 w-5 text-slate-500" />
+            <div className="flex flex-col items-center justify-center px-4 py-8 text-center">
+              <div className="grid h-10 w-10 place-items-center rounded-xl bg-slate-900 text-slate-500">
+                <FiSearch size={16} />
               </div>
-              <p className="mt-3 text-sm font-semibold text-slate-200">No matches</p>
-              <p className="mt-1 text-xs text-slate-500">Try a different search term.</p>
+              <p className="mt-2 text-xs font-semibold text-slate-300">No matching routes</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">Check permissions or search keywords.</p>
             </div>
           )}
 
-          {/* Sections */}
+          {/* Categorized Sections */}
           {filteredSections.map((section) => {
             const isCollapsed = collapsed[section.title] && !isSearching;
             const sectionActive = section.items.some((i) => i.path === activePath);
 
             return (
-              <div key={section.title} className="mb-1.5">
+              <div key={section.title} className="mb-1">
                 <button
                   type="button"
                   onClick={() => toggleSection(section.title)}
                   disabled={isSearching}
-                  className={`group flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition ${
-                    isSearching ? 'cursor-default' : 'hover:bg-slate-900'
+                  className={`group flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left transition ${
+                    isSearching ? 'cursor-default' : 'hover:bg-slate-900/80'
                   }`}
                 >
                   <span
-                    className={`text-[10px] font-semibold uppercase tracking-[0.18em] transition ${
+                    className={`text-[10px] font-bold uppercase tracking-[0.16em] transition ${
                       sectionActive
-                        ? 'text-indigo-400'
-                        : 'text-slate-500 group-hover:text-slate-400'
+                        ? 'text-indigo-400 font-extrabold'
+                        : 'text-slate-400 group-hover:text-slate-300'
                     }`}
                   >
                     {section.title}
                   </span>
                   {!isSearching && (
                     <FiChevronDown
-                      size={12}
+                      size={11}
                       className={`text-slate-500 transition-transform duration-200 ${
                         isCollapsed ? '-rotate-90' : ''
                       }`}
@@ -469,6 +480,7 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
                         isActive={activePath === item.path}
                         isFavorite={favorites.includes(item.path)}
                         onToggleFavorite={toggleFavorite}
+                        onClick={handleLinkClick}
                         accent="indigo"
                       />
                     ))}
@@ -479,26 +491,27 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
           })}
         </nav>
 
-        {/* ─────────── Footer ─────────── */}
-        <div className="border-t border-slate-800 px-3 py-3">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-3">
+        {/* Sidebar Status Footer */}
+        <div className="border-t border-slate-800/80 px-3 py-2.5 bg-slate-950/60">
+          <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 p-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="flex items-center gap-1.5 text-[11px] font-semibold text-white">
+                <div className="flex items-center gap-1.5">
                   <span className="relative flex h-1.5 w-1.5">
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
                     <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
                   </span>
-                  System online
-                </p>
-                <p className="mt-0.5 truncate text-[10px] text-slate-500">v1.2.9 · Business OS</p>
+                  <span className="text-[11px] font-semibold text-slate-200">System Online</span>
+                </div>
+                <p className="mt-0.5 truncate text-[10px] text-slate-400">NixaERP v2.4.0 </p>
               </div>
               <Link
                 to="/ai-assistant"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-indigo-600 text-white transition hover:bg-indigo-500"
-                title="Ask AI Assistant"
+                onClick={handleLinkClick}
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-indigo-600/80 text-white shadow transition hover:bg-indigo-500"
+                title="AI Copilot"
               >
-                <FiZap size={14} />
+                <FiZap size={13} />
               </Link>
             </div>
           </div>
@@ -509,7 +522,7 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Nav link row (with favorite toggle)                                 */
+/* NavLinkRow Component                                                */
 /* ------------------------------------------------------------------ */
 
 interface NavLinkRowProps {
@@ -517,6 +530,7 @@ interface NavLinkRowProps {
   isActive: boolean;
   isFavorite: boolean;
   onToggleFavorite: (path: string) => void;
+  onClick: () => void;
   accent?: 'indigo' | 'amber';
 }
 
@@ -525,48 +539,46 @@ function NavLinkRow({
   isActive,
   isFavorite,
   onToggleFavorite,
+  onClick,
   accent = 'indigo',
 }: NavLinkRowProps) {
   const Icon = item.icon;
   const styles =
     accent === 'amber'
       ? {
-          indicator: 'bg-amber-400',
-          activeBg: 'bg-amber-500/10',
+          activeBg: 'bg-amber-500/15 text-amber-200 font-semibold border-l-2 border-amber-400',
           activeIcon: 'text-amber-400',
-          activeText: 'text-white',
         }
       : {
-          indicator: 'bg-indigo-500',
-          activeBg: 'bg-slate-800',
+          activeBg: 'bg-gradient-to-r from-indigo-600/20 via-indigo-600/10 to-transparent text-white font-semibold border-l-2 border-indigo-500',
           activeIcon: 'text-indigo-400',
-          activeText: 'text-white',
         };
 
   return (
     <Link
       to={item.path}
-      className={`group relative flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm transition-all duration-150 ${
+      onClick={onClick}
+      className={`group relative flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs transition-all duration-150 ${
         isActive
-          ? `${styles.activeBg} ${styles.activeText} font-semibold`
-          : 'text-slate-400 hover:bg-slate-900 hover:text-white'
+          ? styles.activeBg
+          : 'text-slate-400 hover:bg-slate-900/80 hover:text-slate-200'
       }`}
       aria-current={isActive ? 'page' : undefined}
     >
-      {isActive && (
-        <span
-          className={`absolute -left-2.5 top-1/2 h-6 w-1 -translate-y-1/2 rounded-r-full ${styles.indicator}`}
-        />
-      )}
-
       <Icon
-        size={16}
+        size={15}
         className={`shrink-0 transition ${
           isActive ? styles.activeIcon : 'text-slate-500 group-hover:text-slate-300'
         }`}
       />
 
-      <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{item.label}</span>
+      <span className="min-w-0 flex-1 truncate text-[12px]">{item.label}</span>
+
+      {item.badge && (
+        <span className="rounded bg-indigo-500/20 px-1.5 py-0.2 text-[9px] font-bold text-indigo-300 border border-indigo-500/30">
+          {item.badge}
+        </span>
+      )}
 
       <button
         type="button"
@@ -578,7 +590,7 @@ function NavLinkRow({
         className={`grid h-5 w-5 shrink-0 place-items-center rounded-md transition ${
           isFavorite
             ? 'text-amber-400 opacity-100'
-            : 'text-slate-500 opacity-0 hover:bg-slate-800 hover:text-amber-300 group-hover:opacity-100'
+            : 'text-slate-600 opacity-0 hover:bg-slate-800 hover:text-amber-300 group-hover:opacity-100'
         }`}
         aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
         title={isFavorite ? 'Remove from favorites' : 'Add to favorites'}

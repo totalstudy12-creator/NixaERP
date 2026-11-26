@@ -13,24 +13,46 @@ class FetchEmails extends Command
 
     public function handle()
     {
-        $mailbox = new Mailbox(
-            '{' . env('IMAP_HOST') . ':' . env('IMAP_PORT') . '/' . env('IMAP_ENCRYPTION') . '}INBOX',
-            env('IMAP_USERNAME'),
-            env('IMAP_PASSWORD')
-        );
+        $host = config('mail.imap.host', env('IMAP_HOST'));
+        $username = config('mail.imap.username', env('IMAP_USERNAME'));
+        $password = config('mail.imap.password', env('IMAP_PASSWORD'));
 
-        $mailsIds = $mailbox->searchMailbox('UNSEEN');
-        foreach ($mailsIds as $mailId) {
-            $mail = $mailbox->getMail($mailId);
-            Message::updateOrCreate(
-                ['external_id' => $mailId],
-                [
-                    'channel' => 'email',
-                    'sender' => $mail->fromAddress,
-                    'body' => $mail->textPlain ?? $mail->textHtml,
-                    'received_at' => $mail->date,
-                ]
+        if (empty($host) || empty($username) || empty($password)) {
+            $this->warn('IMAP credentials not configured. Skipping email fetch.');
+            return 0;
+        }
+
+        try {
+            $port = config('mail.imap.port', env('IMAP_PORT', 993));
+            $encryption = config('mail.imap.encryption', env('IMAP_ENCRYPTION', 'ssl'));
+
+            $mailbox = new Mailbox(
+                '{' . $host . ':' . $port . '/' . $encryption . '}INBOX',
+                $username,
+                $password
             );
+
+            $mailsIds = $mailbox->searchMailbox('UNSEEN');
+            $count = 0;
+            foreach ($mailsIds as $mailId) {
+                $mail = $mailbox->getMail($mailId);
+                Message::updateOrCreate(
+                    ['external_id' => $mailId],
+                    [
+                        'channel' => 'email',
+                        'sender' => $mail->fromAddress,
+                        'body' => $mail->textPlain ?? $mail->textHtml,
+                        'received_at' => $mail->date,
+                    ]
+                );
+                $count++;
+            }
+
+            $this->info("Successfully fetched {$count} emails.");
+            return 0;
+        } catch (\Throwable $e) {
+            $this->error('Failed to fetch emails: ' . $e->getMessage());
+            return 1;
         }
     }
 }

@@ -1311,8 +1311,53 @@ export const apiClient = {
   // BIOMETRIC
   // ---------------------------------------------------------------------------
 
-  async getBiometricDevices() {
-    return this.request('GET', '/biometric/devices');
+  async getBiometricDevices(params?: Record<string, any>) {
+    const qs = params ? '?' + new URLSearchParams(params as any).toString() : '';
+    return this.request('GET', `/biometric/devices${qs}`);
+  },
+
+  async getBiometricDeviceDetails(id: number) {
+    return this.request('GET', `/biometric/devices/${id}`);
+  },
+
+  async configureDeviceWifi(deviceId: number, data: { ssid: string; password: string }) {
+    return this.request('POST', `/biometric/devices/${deviceId}/configure-wifi`, data);
+  },
+
+  async getDeviceCommands(deviceId: number) {
+    return this.request('GET', `/biometric/devices/${deviceId}/commands`);
+  },
+
+  async getDeviceEnrollments(deviceId: number) {
+    return this.request('GET', `/biometric/devices/${deviceId}/enrollments`);
+  },
+
+  async enrollDeviceFingerprint(deviceId: number, data: { employee_id: number; finger_label?: string; slot_id?: number }) {
+    return this.request('POST', `/biometric/devices/${deviceId}/enroll-fingerprint`, data);
+  },
+
+  async deleteDeviceEnrollment(deviceId: number, enrollmentId: number) {
+    return this.request('DELETE', `/biometric/devices/${deviceId}/enrollments/${enrollmentId}`);
+  },
+
+  async replaceDeviceEnrollment(deviceId: number, enrollmentId: number) {
+    return this.request('POST', `/biometric/devices/${deviceId}/replace-fingerprint/${enrollmentId}`);
+  },
+
+  async clearDeviceFingerprints(deviceId: number) {
+    return this.request('POST', `/biometric/devices/${deviceId}/clear-fingerprints`);
+  },
+
+  async getBiometricFirmwares() {
+    return this.request('GET', '/biometric/firmwares');
+  },
+
+  async uploadBiometricFirmware(formData: FormData) {
+    return this.request('POST', '/biometric/firmwares', formData);
+  },
+
+  async triggerDeviceOta(deviceId: number, firmwareId: number) {
+    return this.request('POST', `/biometric/devices/${deviceId}/trigger-ota`, { firmware_id: firmwareId });
   },
 
   async getScanEvents() {
@@ -1872,6 +1917,8 @@ export const apiClient = {
     email: string;
     password: string;
     phone?: string | null;
+    company_id?: number | null;
+    branch_id?: number | null;
     role_ids?: number[];
   }) {
     return this.request('POST', '/users', data);
@@ -1884,6 +1931,8 @@ export const apiClient = {
       email?: string;
       password?: string | null;
       phone?: string | null;
+      company_id?: number | null;
+      branch_id?: number | null;
       role_ids?: number[];
     }
   ) {
@@ -2410,7 +2459,7 @@ export const apiClient = {
     return this.request('GET', `/audit-logs${query}`);
   },
 
-  async exportAuditLogs(): Promise<Blob> {
+  async exportAuditLogs(params: any = {}): Promise<Blob> {
     const token = useAuthStore.getState().token;
     const headers: Record<string, string> = {};
 
@@ -2418,7 +2467,8 @@ export const apiClient = {
       headers.Authorization = `Bearer ${token}`;
     }
 
-    const response = await fetch(`${API_BASE}/audit-logs/export`, {
+    const query = buildQuery(params);
+    const response = await fetch(`${API_BASE}/audit-logs/export${query}`, {
       method: 'GET',
       headers,
     });
@@ -2435,8 +2485,9 @@ export const apiClient = {
   // SYSTEM MONITORING & AUDIT
   // ---------------------------------------------------------------------------
 
-  async getMonitoringOverview() {
-    return this.request<{ success: boolean; data: any }>('GET', '/system/monitoring/overview');
+  async getMonitoringOverview(params: any = {}) {
+    const query = buildQuery(params);
+    return this.request<{ success: boolean; data: any }>('GET', `/system/monitoring/overview${query}`);
   },
 
   async getMonitoringApiRequests(params: any = {}) {
@@ -2476,6 +2527,68 @@ export const apiClient = {
 
   async pruneMonitoringTelemetry(days: number) {
     return this.request<{ success: boolean; message: string; data: any }>('POST', '/system/monitoring/retention/prune', { days });
+  },
+
+  async resetMonitoringTelemetry() {
+    return this.request<{ success: boolean; message: string; data: any }>('POST', '/system/monitoring/telemetry/reset');
+  },
+
+  // ---------------------------------------------------------------------------
+  // SCHEDULED JOBS & BACKGROUND PROCESSES
+  // ---------------------------------------------------------------------------
+
+  async getScheduledJobsOverview() {
+    return this.request<{ success: boolean; data: any }>('GET', '/system/scheduled-jobs/overview');
+  },
+
+  async getScheduledJobs() {
+    return this.request<{ success: boolean; data: any[] }>('GET', '/system/scheduled-jobs');
+  },
+
+  async getScheduledJobsHistory(params: any = {}) {
+    const query = buildQuery(params);
+    return this.request<{ success: boolean; data: any[]; pagination: any }>('GET', `/system/scheduled-jobs/history${query}`);
+  },
+
+  async executeScheduledJob(job_key: string) {
+    return this.request<{ success: boolean; message: string; data: any }>('POST', '/system/scheduled-jobs/execute', { job_key });
+  },
+
+  async toggleScheduledJob(job_key: string, is_enabled: boolean) {
+    return this.request<{ success: boolean; message: string; data: any }>('POST', '/system/scheduled-jobs/toggle', { job_key, is_enabled });
+  },
+
+  async getQueueMetrics() {
+    return this.request<{ success: boolean; data: any }>('GET', '/system/scheduled-jobs/queues');
+  },
+
+  async getFailedQueueJobs(params: any = {}) {
+    const query = buildQuery(params);
+    return this.request<{ success: boolean; data: any[]; pagination: any }>('GET', `/system/scheduled-jobs/queues/failed${query}`);
+  },
+
+  async retryFailedQueueJob(id: string | number) {
+    return this.request<{ success: boolean; message: string; data: any }>('POST', `/system/scheduled-jobs/queues/failed/${id}/retry`);
+  },
+
+  async forgetFailedQueueJob(id: string | number) {
+    return this.request<{ success: boolean; message: string; data: any }>('DELETE', `/system/scheduled-jobs/queues/failed/${id}`);
+  },
+
+  async flushFailedQueueJobs() {
+    return this.request<{ success: boolean; message: string }>('POST', '/system/scheduled-jobs/queues/failed/flush');
+  },
+
+  async getCpanelGuide() {
+    return this.request<{ success: boolean; data: any }>('GET', '/system/scheduled-jobs/cpanel-guide');
+  },
+
+  // ---------------------------------------------------------------------------
+  // MULTI-TENANT CONTEXT SWITCHING
+  // ---------------------------------------------------------------------------
+
+  async switchTenantContext(params: { company_id?: number | null; branch_id?: number | null }) {
+    return this.request<{ success: boolean; message: string; data: { user: any } }>('POST', '/tenant/switch-context', params);
   },
 
   // ---------------------------------------------------------------------------

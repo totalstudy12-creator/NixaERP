@@ -410,6 +410,8 @@ export function CreatePurchaseInvoicePage() {
   const { can, isSuperAdmin } = usePermission();
   const loadingUser = useAuthStore((s) => s.loadingUser);
   const hasUser = useAuthStore((s) => Boolean(s.user));
+  const authUser = useAuthStore((s) => s.user);
+  const isBranchLocked = Boolean(authUser?.tenant_scope === 'branch' || (authUser && !authUser.can_switch_context && authUser.company_id));
 
   const canCreatePurchase = isSuperAdmin || can('create purchase invoices');
   const canViewSuppliers = isSuperAdmin || can('view suppliers') || can('create suppliers');
@@ -419,6 +421,19 @@ export function CreatePurchaseInvoicePage() {
   const canRecordPayments = isSuperAdmin || can('create payments');
 
   const [form, setForm] = useState<PurchaseFormData>(createInitialForm);
+
+  /* ── Auto-prefill tenant context for employee ── */
+  useEffect(() => {
+    if (authUser?.company_id && !form.company_id) {
+      const coId = authUser.active_company_id || authUser.company_id;
+      const brId = authUser.active_branch_id || authUser.branch_id || '';
+      setForm((p) => ({
+        ...p,
+        company_id: coId,
+        branch_id: brId,
+      }));
+    }
+  }, [authUser]);
   const [items, setItems] = useState<PurchaseItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [savingDraft, setSavingDraft] = useState(false);
@@ -1164,27 +1179,41 @@ export function CreatePurchaseInvoicePage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className={labelClass}>Company *</label>
-                  <select value={form.company_id} disabled={submitting || savingDraft}
-                    onChange={(e) => {
-                      updateForm('company_id', e.target.value ? Number(e.target.value) : '');
-                      updateForm('branch_id', '');
-                      updateForm('supplier_id', '');
-                      setSupplierSearch('');
-                    }}
-                    className={`${inputClass} ${formErrors.company_id ? 'border-red-400' : ''}`}>
-                    <option value="">{companiesLoading ? 'Loading companies...' : 'Select Company'}</option>
-                    {companies?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                  </select>
+                  {isBranchLocked ? (
+                    <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 flex items-center justify-between">
+                      <span>{authUser?.active_company_name || authUser?.company_name || 'Assigned Company'}</span>
+                      <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold">Assigned</span>
+                    </div>
+                  ) : (
+                    <select value={form.company_id} disabled={submitting || savingDraft}
+                      onChange={(e) => {
+                        updateForm('company_id', e.target.value ? Number(e.target.value) : '');
+                        updateForm('branch_id', '');
+                        updateForm('supplier_id', '');
+                        setSupplierSearch('');
+                      }}
+                      className={`${inputClass} ${formErrors.company_id ? 'border-red-400' : ''}`}>
+                      <option value="">{companiesLoading ? 'Loading companies...' : 'Select Company'}</option>
+                      {companies?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  )}
                   {formErrors.company_id && <p className="text-xs text-red-500 mt-1">{formErrors.company_id}</p>}
                 </div>
                 <div>
                   <label className={labelClass}>Branch *</label>
-                  <select value={form.branch_id} disabled={submitting || savingDraft || !form.company_id}
-                    onChange={(e) => updateForm('branch_id', e.target.value ? Number(e.target.value) : '')}
-                    className={`${inputClass} ${formErrors.branch_id ? 'border-red-400' : ''}`}>
-                    <option value="">{form.company_id ? 'Select Branch' : 'Select Company first'}</option>
-                    {filteredBranchesForm.map((b) => <option key={b.id} value={b.id}>{b.name}{b.code ? ` (${b.code})` : ''}</option>)}
-                  </select>
+                  {isBranchLocked && (authUser?.active_branch_id || authUser?.branch_id) ? (
+                    <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 flex items-center justify-between">
+                      <span>{authUser?.active_branch_name || authUser?.branch_name || 'Assigned Branch'}</span>
+                      <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold">Assigned</span>
+                    </div>
+                  ) : (
+                    <select value={form.branch_id} disabled={submitting || savingDraft || !form.company_id}
+                      onChange={(e) => updateForm('branch_id', e.target.value ? Number(e.target.value) : '')}
+                      className={`${inputClass} ${formErrors.branch_id ? 'border-red-400' : ''}`}>
+                      <option value="">{form.company_id ? 'Select Branch' : 'Select Company first'}</option>
+                      {filteredBranchesForm.map((b) => <option key={b.id} value={b.id}>{b.name}{b.code ? ` (${b.code})` : ''}</option>)}
+                    </select>
+                  )}
                   {formErrors.branch_id && <p className="text-xs text-red-500 mt-1">{formErrors.branch_id}</p>}
                 </div>
               </div>

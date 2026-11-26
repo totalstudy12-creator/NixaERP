@@ -235,4 +235,41 @@ class SystemAuditAndMonitoringSecurityTest extends TestCase
         $messages = collect($res->json())->pluck('message')->all();
         $this->assertNotContains('Private company B invoice', $messages);
     }
+
+    public function test_overview_and_endpoints_support_date_range_filtering(): void
+    {
+        [$user, $token] = $this->createAdminWithPermission('system.monitoring.view');
+
+        $res = $this->withToken($token->plainTextToken)
+            ->getJson('/api/system/monitoring/overview?from=' . now()->subDays(7)->format('Y-m-d') . '&to=' . now()->format('Y-m-d'));
+
+        $res->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonStructure([
+                'data' => [
+                    'range' => ['from', 'to'],
+                    'kpis',
+                    'charts',
+                ],
+            ]);
+
+        $apiRes = $this->withToken($token->plainTextToken)
+            ->getJson('/api/system/monitoring/api-requests?from=' . now()->subDays(3)->format('Y-m-d') . '&to=' . now()->format('Y-m-d'));
+
+        $apiRes->assertOk()->assertJsonPath('success', true);
+    }
+
+    public function test_admin_can_reset_telemetry(): void
+    {
+        [$user, $token] = $this->createAdminWithPermission('system.monitoring.manage');
+
+        $res = $this->withToken($token->plainTextToken)
+            ->postJson('/api/system/monitoring/telemetry/reset');
+
+        $res->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonStructure([
+                'data' => ['deleted_api_logs', 'deleted_error_logs'],
+            ]);
+    }
 }

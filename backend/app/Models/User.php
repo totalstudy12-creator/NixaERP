@@ -46,6 +46,18 @@ class User extends Authenticatable
         ];
     }
 
+    /* ---------------------------- Tenant Relations ---------------------------- */
+
+    public function company(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    public function branch(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(Branch::class);
+    }
+
     /* ---------------------------- Roles ---------------------------- */
 
     public function roles(): BelongsToMany

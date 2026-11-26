@@ -262,9 +262,17 @@ class UserAccessController extends Controller
         ]);
     }
 
-    public function users(): JsonResponse
+    public function users(Request $request): JsonResponse
     {
-        $users = User::with('roles')->orderBy('name')->get();
+        $caller = $request->user();
+        $query = User::with(['roles', 'company', 'branch'])->orderBy('name');
+
+        // Non-global-admin callers are strictly confined to their company
+        if ($caller && !\App\Services\TenantContext::canSwitchCompany($caller) && $caller->company_id) {
+            $query->where('company_id', $caller->company_id);
+        }
+
+        $users = $query->get();
 
         return response()->json([
             'success' => true,
@@ -274,7 +282,15 @@ class UserAccessController extends Controller
 
     public function showUser(int $userId): JsonResponse
     {
-        $user = User::with('roles')->findOrFail($userId);
+        $user = User::with(['roles', 'company', 'branch'])->findOrFail($userId);
+        $caller = request()->user();
+
+        // Enforce company isolation
+        if ($caller && !\App\Services\TenantContext::canSwitchCompany($caller) && $caller->company_id) {
+            if ($user->company_id && (int) $user->company_id !== (int) $caller->company_id) {
+                abort(403, 'Unauthorized company access.');
+            }
+        }
 
         return response()->json([
             'success' => true,
@@ -305,6 +321,11 @@ class UserAccessController extends Controller
             return $this->forbiddenSystemRoleChange();
         }
 
+        $tenantError = $this->validateTenantAssignment($request);
+        if ($tenantError) {
+            return $tenantError;
+        }
+
         $user = DB::transaction(function () use ($request) {
             $user = User::create([
                 'name'     => $request->input('name'),
@@ -319,13 +340,27 @@ class UserAccessController extends Controller
                 $user->roles()->sync($request->input('role_ids', []));
             }
 
+            AuditLogger::log(
+                'User Management',
+                'User Created',
+                'info',
+                "User {$user->email} created with Co: " . ($user->company_id ?: 'NULL') . ", Br: " . ($user->branch_id ?: 'NULL'),
+                'User',
+                $user->id,
+                $user->company_id,
+                $user->branch_id,
+                null,
+                $request->user(),
+                $request
+            );
+
             return $user;
         });
 
         return response()->json([
             'success' => true,
             'message' => 'User created successfully',
-            'data'    => $this->serializeUser($user->load('roles')),
+            'data'    => $this->serializeUser($user->load(['roles', 'company', 'branch'])),
         ], 201);
     }
 
@@ -361,7 +396,15 @@ class UserAccessController extends Controller
             }
         }
 
-        DB::transaction(function () use ($request, $user) {
+        $tenantError = $this->validateTenantAssignment($request, $user);
+        if ($tenantError) {
+            return $tenantError;
+        }
+
+        $oldCo = $user->company_id;
+        $oldBr = $user->branch_id;
+
+        DB::transaction(function () use ($request, $user, $oldCo, $oldBr) {
             $data = $request->only(['name', 'email', 'phone', 'company_id', 'branch_id']);
 
             if ($request->filled('password')) {
@@ -375,12 +418,40 @@ class UserAccessController extends Controller
             }
 
             $user->flushPermissionCache();
+
+            // Detect company or branch assignment change
+            $assignmentChanged = (array_key_exists('company_id', $data) && (int) $data['company_id'] !== (int) $oldCo)
+                || (array_key_exists('branch_id', $data) && (int) $data['branch_id'] !== (int) $oldBr);
+
+            if ($assignmentChanged) {
+                AuditLogger::log(
+                    'User Management',
+                    'User Tenant Assignment Changed',
+                    'warning',
+                    "User {$user->email} assignment changed from Co: " . ($oldCo ?: 'NULL') . ", Br: " . ($oldBr ?: 'NULL') . " to Co: " . ($user->company_id ?: 'NULL') . ", Br: " . ($user->branch_id ?: 'NULL'),
+                    'User',
+                    $user->id,
+                    ['company_id' => $oldCo, 'branch_id' => $oldBr],
+                    ['company_id' => $user->company_id, 'branch_id' => $user->branch_id],
+                    'Administrator updated facility assignment',
+                    $request->user(),
+                    $request
+                );
+
+                // Invalidate all active sessions for this user so old tenant context cannot continue
+                $user->sessions()->where('is_active', true)->update([
+                    'is_active'         => false,
+                    'revoked_at'        => now(),
+                    'revocation_reason' => 'Tenant assignment updated by administrator',
+                ]);
+                $user->tokens()->delete();
+            }
         });
 
         return response()->json([
             'success' => true,
             'message' => 'User updated successfully',
-            'data'    => $this->serializeUser($user->fresh()->load('roles')),
+            'data'    => $this->serializeUser($user->fresh()->load(['roles', 'company', 'branch'])),
         ]);
     }
 
@@ -737,8 +808,50 @@ class UserAccessController extends Controller
         ];
     }
 
+    /**
+     * Validate company and branch assignment consistency for store and update.
+     */
+    private function validateTenantAssignment(Request $request, ?User $existingUser = null): ?JsonResponse
+    {
+        $hasCompany = $request->filled('company_id');
+        $hasBranch = $request->filled('branch_id');
+
+        $companyId = $hasCompany ? (int) $request->input('company_id') : $existingUser?->company_id;
+        $branchId = $hasBranch ? (int) $request->input('branch_id') : ($request->has('branch_id') ? null : $existingUser?->branch_id);
+
+        if ($branchId) {
+            $branch = \App\Models\Branch::find($branchId);
+            if (!$branch || !$branch->active) {
+                return response()->json([
+                    'message' => 'The selected branch is invalid or inactive.',
+                    'errors'  => ['branch_id' => ['The selected branch is invalid or inactive.']],
+                ], 422);
+            }
+
+            if ($companyId && (int) $branch->company_id !== (int) $companyId) {
+                return response()->json([
+                    'message' => 'The selected branch does not belong to the selected company.',
+                    'errors'  => ['branch_id' => ['The selected branch does not belong to the selected company.']],
+                ], 422);
+            }
+        }
+
+        if ($companyId) {
+            $company = \App\Models\Company::find($companyId);
+            if (!$company || !$company->active) {
+                return response()->json([
+                    'message' => 'The selected company is invalid or inactive.',
+                    'errors'  => ['company_id' => ['The selected company is invalid or inactive.']],
+                ], 422);
+            }
+        }
+
+        return null;
+    }
+
     private function serializeUser(User $user): array
     {
+        $user->loadMissing(['company', 'branch']);
         // Renamed resolver — no clash with eager-loading.
         $permissions = $user->resolvePermissions();
 
@@ -758,6 +871,12 @@ class UserAccessController extends Controller
             'active_sessions_count' => $user->activeSessions()->count(),
             'company_id'            => $user->company_id,
             'branch_id'             => $user->branch_id,
+            'company_name'          => $user->company?->name,
+            'company_code'          => $user->company?->code,
+            'branch_name'           => $user->branch?->name,
+            'branch_code'           => $user->branch?->code,
+            'tenant_scope'          => \App\Services\TenantContext::getScopeType($user),
+            'can_switch_context'    => \App\Services\TenantContext::canSwitchContext($user),
             'two_factor_enabled'    => $user->hasTwoFactorEnabled(),
             'email_verified_at'     => $user->email_verified_at,
             'roles' => $user->roles->map(fn ($r) => [

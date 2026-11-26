@@ -15,7 +15,13 @@ class BiometricDevice extends Model
         'company_id',
         'branch_id',
         'device_uid',
+        'api_token_hash',
         'name',
+        'model',
+        'sensor_model',
+        'sensor_capacity',
+        'enrolled_count',
+        'free_heap',
         'cpu',
         'memory',
         'flash',
@@ -36,10 +42,23 @@ class BiometricDevice extends Model
     ];
 
     protected $casts = [
-        'settings'      => 'array',
-        'last_sync_at'  => 'datetime',
-        'temperature'   => 'float',
+        'settings'        => 'array',
+        'last_sync_at'    => 'datetime',
+        'temperature'     => 'float',
+        'sensor_capacity' => 'integer',
+        'enrolled_count'  => 'integer',
+        'free_heap'       => 'integer',
     ];
+
+    protected $appends = ['is_online'];
+
+    public function getIsOnlineAttribute(): bool
+    {
+        if (!$this->last_sync_at) {
+            return false;
+        }
+        return $this->last_sync_at->diffInSeconds(now()) <= 90;
+    }
 
     public function company()
     {
@@ -49,5 +68,20 @@ class BiometricDevice extends Model
     public function branch()
     {
         return $this->belongsTo(Branch::class);
+    }
+
+    public function commands()
+    {
+        return $this->hasMany(BiometricCommand::class, 'biometric_device_id');
+    }
+
+    public function enrollments()
+    {
+        return $this->hasMany(EmployeeBiometricEnrollment::class, 'biometric_device_id');
+    }
+
+    public function scans()
+    {
+        return $this->hasMany(BiometricScan::class, 'biometric_device_id');
     }
 }

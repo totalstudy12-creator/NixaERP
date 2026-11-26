@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\Company;
 use App\Models\FinancialEntry;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -45,15 +46,16 @@ class FinancialEntryController extends Controller
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
-        $userCompanyId = $request->user()?->company_id;
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
         $direction = $data['direction'] ?? $request->route('direction');
-        $companyId = $userCompanyId ?: ($data['company_id'] ?? null);
-        if (!empty($data['branch_id']) && !Branch::whereKey($data['branch_id'])->when($companyId, fn ($q) => $q->where('company_id', $companyId))->exists()) {
-            throw ValidationException::withMessages(['branch_id' => ['The selected branch is outside the selected company.']]);
-        }
-        $query = FinancialEntry::query()->with(['company:id,name', 'branch:id,name'])->when($companyId, fn ($q) => $q->where('company_id', $companyId))->when(!$companyId && $userCompanyId, fn ($q) => $q->whereRaw('1 = 0'))
+        $query = FinancialEntry::query()->with(['company:id,name', 'branch:id,name'])
+            ->when($scopedCompanyId !== null, fn ($q) => $q->where('company_id', $scopedCompanyId))
+            ->when($scopedBranchId !== null, fn ($q) => $q->where('branch_id', $scopedBranchId))
             ->when($direction, fn ($q) => $q->where('direction', $direction))
-            ->when(isset($data['branch_id']), fn ($q) => $q->where('branch_id', $data['branch_id']))
             ->when(isset($data['from']), fn ($q) => $q->whereDate('entry_date', '>=', $data['from']))
             ->when(isset($data['to']), fn ($q) => $q->whereDate('entry_date', '<=', $data['to']))
             ->when(isset($data['search']), fn ($q) => $q->where(fn ($sub) => $sub->where('reference_no', 'like', '%' . $data['search'] . '%')->orWhere('category', 'like', '%' . $data['search'] . '%')->orWhere('counterparty', 'like', '%' . $data['search'] . '%')->orWhere('description', 'like', '%' . $data['search'] . '%')));
@@ -75,9 +77,15 @@ class FinancialEntryController extends Controller
     public function store(Request $request)
     {
         $data = $this->validated($request);
-        $companyId = $request->user()?->company_id;
-        if ($companyId && (int) $data['company_id'] !== (int) $companyId) {
-            throw ValidationException::withMessages(['company_id' => ['You cannot create a record for another company.']]);
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            isset($data['company_id']) ? (int) $data['company_id'] : null,
+            isset($data['branch_id']) ? (int) $data['branch_id'] : null
+        );
+        if ($scopedCompanyId !== null) {
+            $data['company_id'] = $scopedCompanyId;
+        }
+        if ($scopedBranchId !== null) {
+            $data['branch_id'] = $scopedBranchId;
         }
         $entry = DB::transaction(fn () => FinancialEntry::create([...$data, 'status' => 'completed', 'created_by' => $request->user()->id]));
         return response()->json(['data' => $entry->load(['company:id,name', 'branch:id,name'])], 201);
@@ -103,7 +111,6 @@ class FinancialEntryController extends Controller
 
     private function authorizeEntry(Request $request, FinancialEntry $entry): void
     {
-        $companyId = $request->user()?->company_id;
-        abort_if($companyId && (int) $companyId !== (int) $entry->company_id, 404);
+        TenantContext::authorize($entry);
     }
 }

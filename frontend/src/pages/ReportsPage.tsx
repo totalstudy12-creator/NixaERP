@@ -1249,6 +1249,8 @@ function InvoiceProfitabilityView({
 export function ReportsPage() {
   const { showSuccess, showError } = useNotification();
   const { can, isAuthenticated, loadingUser } = usePagePermissions();
+  const authUser = useAuthStore((s) => s.user);
+  const isBranchLocked = Boolean(authUser?.tenant_scope === 'branch' || (authUser && !authUser.can_switch_context && authUser.company_id));
 
   const canViewReports = can(PERMISSIONS.REPORTS_VIEW);
   const canExport = can(PERMISSIONS.REPORTS_EXPORT);
@@ -1270,6 +1272,15 @@ export function ReportsPage() {
 
   const [companies, setCompanies] = useState<Lookup[]>([]);
   const [branches, setBranches] = useState<Lookup[]>([]);
+
+  useEffect(() => {
+    if (authUser?.company_id && companyId === '') {
+      setCompanyId(authUser.active_company_id || authUser.company_id || '');
+      if (authUser.active_branch_id || authUser.branch_id) {
+        setBranchId(authUser.active_branch_id || authUser.branch_id || '');
+      }
+    }
+  }, [authUser]);
 
   /* --------- RBAC: which categories can this user see? --------- */
   const permittedCategories = useMemo(
@@ -1920,30 +1931,51 @@ export function ReportsPage() {
 
                   <div className="relative lg:col-span-2">
                     <FiBriefcase className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                    <select
-                      aria-label="Company"
-                      value={companyId === '' ? '' : String(companyId)}
-                      onChange={(e) => setCompanyId(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white pl-9 pr-8 text-sm font-medium text-slate-700 outline-none transition hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
-                    >
-                      <option value="">All companies</option>
-                      {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                    </select>
-                    <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                    {isBranchLocked ? (
+                      <div className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3.5 flex items-center justify-between text-sm font-medium text-slate-700">
+                        <span className="truncate">{authUser?.active_company_name || authUser?.company_name || 'Assigned Company'}</span>
+                        <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold shrink-0">Assigned</span>
+                      </div>
+                    ) : (
+                      <>
+                        <select
+                          aria-label="Company"
+                          value={companyId === '' ? '' : String(companyId)}
+                          onChange={(e) => {
+                            setCompanyId(e.target.value === '' ? '' : Number(e.target.value));
+                            setBranchId('');
+                          }}
+                          className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white pl-9 pr-8 text-sm font-medium text-slate-700 outline-none transition hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
+                        >
+                          <option value="">All companies</option>
+                          {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                        <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                      </>
+                    )}
                   </div>
 
                   <div className="relative lg:col-span-2">
                     <FiMapPin className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
-                    <select
-                      aria-label="Branch"
-                      value={branchId === '' ? '' : String(branchId)}
-                      onChange={(e) => setBranchId(e.target.value === '' ? '' : Number(e.target.value))}
-                      className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white pl-9 pr-8 text-sm font-medium text-slate-700 outline-none transition hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
-                    >
-                      <option value="">All branches</option>
-                      {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                    </select>
-                    <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                    {isBranchLocked && (authUser?.active_branch_id || authUser?.branch_id) ? (
+                      <div className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3.5 flex items-center justify-between text-sm font-medium text-slate-700">
+                        <span className="truncate">{authUser?.active_branch_name || authUser?.branch_name || 'Assigned Branch'}</span>
+                        <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold shrink-0">Assigned</span>
+                      </div>
+                    ) : (
+                      <>
+                        <select
+                          aria-label="Branch"
+                          value={branchId === '' ? '' : String(branchId)}
+                          onChange={(e) => setBranchId(e.target.value === '' ? '' : Number(e.target.value))}
+                          className="h-10 w-full appearance-none rounded-xl border border-slate-200 bg-white pl-9 pr-8 text-sm font-medium text-slate-700 outline-none transition hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10"
+                        >
+                          <option value="">All branches</option>
+                          {branches.filter((b) => companyId === '' || !(b as any).company_id || (b as any).company_id === companyId).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                        </select>
+                        <FiChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" size={14} />
+                      </>
+                    )}
                   </div>
 
                   <div className="relative lg:col-span-2">

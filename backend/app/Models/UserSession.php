@@ -17,6 +17,8 @@ class UserSession extends Model
         'user_id',
         'sanctum_token_id',
         'session_id',
+        'active_company_id',
+        'active_branch_id',
         'ip_address',
         'user_agent',
         'device_name',

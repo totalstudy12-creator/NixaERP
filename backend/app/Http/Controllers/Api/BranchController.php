@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Services\TenantContext;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class BranchController extends Controller
 {
@@ -19,15 +20,31 @@ class BranchController extends Controller
             $request->filled('company_id') ? (int) $request->input('company_id') : null
         );
 
-        $query = Branch::with('company');
-
-        if ($scopedCompanyId !== null) {
-            $query->where('company_id', $scopedCompanyId);
+        if ($request->boolean('all')) {
+            $query = Branch::with('company:id,name');
+            if ($scopedCompanyId !== null) {
+                $query->where('company_id', $scopedCompanyId);
+            }
+            return response()->json([
+                'data' => $query->orderBy('name')->get(),
+            ]);
         }
 
-        return $query->orderBy('name')
-            ->paginate(15)
-            ->withQueryString();
+        $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
+        $page = (int) $request->input('page', 1);
+        $cacheKey = "branches_index_co_{$scopedCompanyId}_p{$page}_pp{$perPage}";
+
+        return Cache::remember($cacheKey, 60, function () use ($scopedCompanyId, $perPage) {
+            $query = Branch::with('company:id,name');
+
+            if ($scopedCompanyId !== null) {
+                $query->where('company_id', $scopedCompanyId);
+            }
+
+            return $query->orderBy('name')
+                ->paginate($perPage)
+                ->withQueryString();
+        });
     }
 
     public function store(Request $request)

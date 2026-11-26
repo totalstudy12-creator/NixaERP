@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Attendance;
 use App\Models\Employee;
 use App\Models\Payroll;
+use App\Services\TenantContext;
 use App\Models\Shift;
 use App\Models\Loan;
 use App\Models\Advance;
@@ -45,7 +46,23 @@ class PayrollController extends Controller
     {
         $this->authorizeOrFail('view payroll');
 
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
         $query = Payroll::with('employee');
+
+        if ($scopedCompanyId !== null || $scopedBranchId !== null) {
+            $query->whereHas('employee', function ($empQ) use ($scopedCompanyId, $scopedBranchId) {
+                if ($scopedCompanyId !== null) {
+                    $empQ->where('company_id', $scopedCompanyId);
+                }
+                if ($scopedBranchId !== null) {
+                    $empQ->where('branch_id', $scopedBranchId);
+                }
+            });
+        }
 
         if ($request->filled('employee_id')) {
             $query->where('employee_id', $request->employee_id);
@@ -105,7 +122,10 @@ class PayrollController extends Controller
     public function update(Request $request, $id)
     {
         $this->authorizeOrFail('edit payroll');
-        $payroll = Payroll::findOrFail($id);
+        $payroll = Payroll::with('employee')->findOrFail($id);
+        if ($payroll->employee) {
+            TenantContext::authorize($payroll->employee);
+        }
 
         $validated = $request->validate([
             'status'         => 'nullable|string',
@@ -124,7 +144,11 @@ class PayrollController extends Controller
     public function destroy($id)
     {
         $this->authorizeOrFail('delete payroll');
-        Payroll::destroy($id);
+        $payroll = Payroll::with('employee')->findOrFail($id);
+        if ($payroll->employee) {
+            TenantContext::authorize($payroll->employee);
+        }
+        $payroll->delete();
         return response()->noContent();
     }
 
@@ -141,6 +165,7 @@ class PayrollController extends Controller
         ]);
 
         $employee = Employee::findOrFail($validated['employee_id']);
+        TenantContext::authorize($employee);
         [$year, $month] = explode('-', $validated['pay_period']);
 
         // Attendance for the REQUESTED month
@@ -371,6 +396,9 @@ class PayrollController extends Controller
     {
         $this->authorizeOrFail('view payroll');
         $payroll = Payroll::with('employee')->findOrFail($id);
+        if ($payroll->employee) {
+            TenantContext::authorize($payroll->employee);
+        }
         return response()->json([
             'payroll'  => $payroll,
             'employee' => $payroll->employee,

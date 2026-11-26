@@ -660,6 +660,8 @@ export function CreateInvoicePage() {
   const { can, isSuperAdmin } = usePermission();
   const loadingUser = useAuthStore((s) => s.loadingUser);
   const hasUser = useAuthStore((s) => Boolean(s.user));
+  const authUser = useAuthStore((s) => s.user);
+  const isBranchLocked = Boolean(authUser?.tenant_scope === 'branch' || (authUser && !authUser.can_switch_context && authUser.company_id));
 
   const canCreateInvoice = isSuperAdmin || can('create invoices');
   const canViewCustomers = isSuperAdmin || can('view customers');
@@ -774,6 +776,19 @@ export function CreateInvoicePage() {
   }, [canCreateInvoice]);
 
   useEffect(() => { void generateInvoiceNumber(); }, [generateInvoiceNumber]);
+
+  /* ── Auto-prefill tenant context for employee ── */
+  useEffect(() => {
+    if (authUser?.company_id && !form.company_id) {
+      const coId = authUser.active_company_id || authUser.company_id;
+      const brId = authUser.active_branch_id || authUser.branch_id || '';
+      setForm((p) => ({
+        ...p,
+        company_id: coId,
+        branch_id: brId,
+      }));
+    }
+  }, [authUser]);
 
   /* ── Branches ── */
   const [availableBranches, setAvailableBranches] = useState<Branch[]>([]);
@@ -1701,33 +1716,49 @@ export function CreateInvoicePage() {
             </h2>
             <div className="space-y-4">
               <Field label="Company" required error={formErrors.company_id}>
-                <select
-                  value={form.company_id}
-                  onChange={handleCompanyChange}
-                  data-error={!!formErrors.company_id}
-                  className={`${inputBase} ${formErrors.company_id ? inputError : ''}`}
-                >
-                  <option value="">Select Company</option>
-                  {companies?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
+                {isBranchLocked ? (
+                  <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 flex items-center justify-between">
+                    <span>{authUser?.active_company_name || authUser?.company_name || 'Assigned Company'}</span>
+                    <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold">Assigned</span>
+                  </div>
+                ) : (
+                  <select
+                    value={form.company_id}
+                    onChange={handleCompanyChange}
+                    data-error={!!formErrors.company_id}
+                    className={`${inputBase} ${formErrors.company_id ? inputError : ''}`}
+                  >
+                    <option value="">Select Company</option>
+                    {companies?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                )}
               </Field>
 
               <Field label="Branch" required error={branchError || formErrors.branch_id}>
                 <div className="relative">
-                  <select
-                    value={form.branch_id}
-                    onChange={(e) => updateForm('branch_id', e.target.value ? Number(e.target.value) : '')}
-                    disabled={branchLoading || !form.company_id}
-                    data-error={!!formErrors.branch_id}
-                    className={`${inputBase} ${formErrors.branch_id ? inputError : ''}`}
-                  >
-                    <option value="">Select Branch</option>
-                    {availableBranches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                  </select>
-                  {branchLoading && (
-                    <div className="absolute right-8 top-1/2 -translate-y-1/2">
-                      <FiLoader className="animate-spin text-slate-400" size={16} />
+                  {isBranchLocked && (authUser?.active_branch_id || authUser?.branch_id) ? (
+                    <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 flex items-center justify-between">
+                      <span>{authUser?.active_branch_name || authUser?.branch_name || 'Assigned Branch'}</span>
+                      <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold">Assigned</span>
                     </div>
+                  ) : (
+                    <>
+                      <select
+                        value={form.branch_id}
+                        onChange={(e) => updateForm('branch_id', e.target.value ? Number(e.target.value) : '')}
+                        disabled={branchLoading || !form.company_id}
+                        data-error={!!formErrors.branch_id}
+                        className={`${inputBase} ${formErrors.branch_id ? inputError : ''}`}
+                      >
+                        <option value="">Select Branch</option>
+                        {availableBranches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                      </select>
+                      {branchLoading && (
+                        <div className="absolute right-8 top-1/2 -translate-y-1/2">
+                          <FiLoader className="animate-spin text-slate-400" size={16} />
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </Field>

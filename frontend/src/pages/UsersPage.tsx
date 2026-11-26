@@ -126,6 +126,8 @@ interface UserRow {
   id: number;
   name: string;
   email: string;
+  company_name?: string | null;
+  branch_name?: string | null;
   roles: Array<{ id: number; name: string }>;
   status?: 'active' | 'banned' | 'suspended' | 'inactive';
   is_active?: boolean;
@@ -349,6 +351,21 @@ export function UsersPage() {
             <FiMail size={12} className="shrink-0 text-slate-400" />
             <span className="truncate">{row.email || '—'}</span>
           </span>
+        ),
+        sortable: true,
+      },
+      {
+        name: 'Facility / Branch',
+        selector: (row: UserRow) => row.company_name || 'All',
+        cell: (row: UserRow) => (
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-semibold text-slate-800 truncate max-w-[140px]">
+              {row.company_name || <span className="text-slate-400">All (Global)</span>}
+            </span>
+            <span className="text-[11px] text-slate-500 truncate max-w-[130px]">
+              {row.branch_name || (row.company_name ? 'All Branches' : '—')}
+            </span>
+          </div>
         ),
         sortable: true,
       },

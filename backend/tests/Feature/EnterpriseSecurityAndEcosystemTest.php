@@ -23,10 +23,22 @@ class EnterpriseSecurityAndEcosystemTest extends TestCase
 {
     use RefreshDatabase, InteractsWithPermissions;
 
+    protected \App\Models\Company $company;
+    protected \App\Models\Branch $branch;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->artisan('db:seed', ['--class' => 'CanonicalPermissionsSeeder']);
+
+        $this->company = \App\Models\Company::firstOrCreate(
+            ['code' => 'TEST-CO'],
+            ['name' => 'Enterprise Test Co', 'active' => true]
+        );
+        $this->branch = \App\Models\Branch::firstOrCreate(
+            ['company_id' => $this->company->id, 'name' => 'HQ'],
+            ['code' => 'HQ', 'active' => true]
+        );
     }
 
     public function test_login_records_attempt_and_creates_user_session(): void
@@ -305,10 +317,12 @@ class EnterpriseSecurityAndEcosystemTest extends TestCase
     private function createTestUser(string $email, string $password = 'Password123!'): User
     {
         return User::create([
-            'name'     => 'Test User',
-            'email'    => $email,
-            'password' => Hash::make($password),
-            'status'   => 'active',
+            'name'       => 'Test User',
+            'email'      => $email,
+            'password'   => Hash::make($password),
+            'status'     => 'active',
+            'company_id' => $this->company->id,
+            'branch_id'  => $this->branch->id,
         ]);
     }
 

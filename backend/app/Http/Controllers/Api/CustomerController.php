@@ -34,9 +34,9 @@ class CustomerController extends Controller
             $this->applyNotDeletedEloquent($query);
 
             $query->with([
-                'company' => fn ($q) => $this->applyNotDeletedEloquent($q),
-                'branch'  => fn ($q) => $this->applyNotDeletedEloquent($q),
-                'group'   => fn ($q) => $this->applyNotDeletedEloquent($q),
+                'company:id,name',
+                'branch:id,name,company_id',
+                'group:id,name',
             ]);
 
             $search    = trim((string) $request->query('search', ''));
@@ -93,6 +93,8 @@ class CustomerController extends Controller
                 'from'         => $paginator->firstItem(),
                 'to'           => $paginator->lastItem(),
             ]);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e) {
+            throw $e;
         } catch (Throwable $e) {
             Log::error('Customer index failed', ['error' => $e->getMessage()]);
             return response()->json(['message' => 'Unable to load customers.'], 500);

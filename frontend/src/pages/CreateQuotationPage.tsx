@@ -379,6 +379,7 @@ export function CreateQuotationPage() {
   const { id } = useParams<{ id?: string }>();
   const isEditing = Boolean(id);
   const user = useAuthStore((s) => s.user);
+  const isBranchLocked = Boolean(user?.tenant_scope === 'branch' || (user && !user.can_switch_context && user.company_id));
 
   const [loadingInitial, setLoadingInitial] = useState(isEditing);
   const [saving, setSaving] = useState(false);
@@ -1221,43 +1222,57 @@ export function CreateQuotationPage() {
             </Field>
 
             <Field label="Company *" error={fieldErrors.company_id}>
-              <select
-                value={meta.company_id}
-                onChange={(e) => {
-                  const compId = e.target.value;
-                  const match = branches.filter(
-                    (b) => !b.company_id || String(b.company_id) === String(compId),
-                  );
-                  setMeta((prev) => ({
-                    ...prev,
-                    company_id: compId,
-                    branch_id: match.length > 0 ? String(match[0].id) : '',
-                  }));
-                }}
-                className="field-input"
-                required
-              >
-                <option value="">-- Choose Company --</option>
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
+              {isBranchLocked ? (
+                <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 flex items-center justify-between">
+                  <span>{user?.active_company_name || user?.company_name || 'Assigned Company'}</span>
+                  <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold">Assigned</span>
+                </div>
+              ) : (
+                <select
+                  value={meta.company_id}
+                  onChange={(e) => {
+                    const compId = e.target.value;
+                    const match = branches.filter(
+                      (b) => !b.company_id || String(b.company_id) === String(compId),
+                    );
+                    setMeta((prev) => ({
+                      ...prev,
+                      company_id: compId,
+                      branch_id: match.length > 0 ? String(match[0].id) : '',
+                    }));
+                  }}
+                  className="field-input"
+                  required
+                >
+                  <option value="">-- Choose Company --</option>
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              )}
             </Field>
 
             <Field label="Branch *" error={fieldErrors.branch_id}>
-              <select
-                value={meta.branch_id}
-                onChange={(e) => updateMeta('branch_id', e.target.value)}
-                className="field-input"
-                required
-              >
-                <option value="">-- Choose Branch --</option>
-                {filteredBranches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} ({b.code || 'BR'})
-                  </option>
-                ))}
-              </select>
+              {isBranchLocked && (user?.active_branch_id || user?.branch_id) ? (
+                <div className="px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium text-slate-700 flex items-center justify-between">
+                  <span>{user?.active_branch_name || user?.branch_name || 'Assigned Branch'}</span>
+                  <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold">Assigned</span>
+                </div>
+              ) : (
+                <select
+                  value={meta.branch_id}
+                  onChange={(e) => updateMeta('branch_id', e.target.value)}
+                  className="field-input"
+                  required
+                >
+                  <option value="">-- Choose Branch --</option>
+                  {filteredBranches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.code || 'BR'})
+                    </option>
+                  ))}
+                </select>
+              )}
             </Field>
 
             <Field label="Quotation Date *" error={fieldErrors.quotation_date}>

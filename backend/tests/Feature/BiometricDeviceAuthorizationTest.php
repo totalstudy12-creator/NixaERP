@@ -64,4 +64,50 @@ class BiometricDeviceAuthorizationTest extends TestCase
         $this->assertSame(hash('sha256', $response->json('device_token')), $device->api_token_hash);
         $this->assertStringNotContainsString($device->api_token_hash, $response->getContent());
     }
+
+    public function test_unpaired_pre_registered_device_can_pair_on_first_boot(): void
+    {
+        $company = Company::factory()->create();
+        $device = BiometricDevice::create([
+            'company_id'       => $company->id,
+            'device_uid'       => 'ESP32-PRE-REG-001',
+            'name'             => 'Reception Unit',
+            'firmware_version' => 'v1.0.0',
+            'api_token_hash'   => null, // Unpaired
+        ]);
+
+        $payload = [
+            'device_uid'       => 'ESP32-PRE-REG-001',
+            'name'             => 'Reception Unit Updated',
+            'company_id'       => $company->id,
+            'firmware_version' => 'v1.1.0-prod',
+        ];
+
+        // Hardware device boots and calls register without user session
+        $response = $this->postJson('/api/biometric/device/register', $payload);
+        $response->assertOk()->assertJsonStructure(['device_id', 'device_token', 'message']);
+
+        $device->refresh();
+        $this->assertNotNull($device->api_token_hash);
+        $this->assertSame(hash('sha256', $response->json('device_token')), $device->api_token_hash);
+    }
+
+    public function test_device_with_valid_provisioning_key_can_register(): void
+    {
+        $company = Company::factory()->create();
+        $payload = [
+            'device_uid'       => 'ESP32-NEW-ZERO-TOUCH',
+            'name'             => 'Factory Floor Terminal',
+            'company_id'       => $company->id,
+            'firmware_version' => 'v1.1.0-prod',
+        ];
+
+        $response = $this->withHeader('X-Provisioning-Key', 'nixa_bio_hw_provision_key_v1')
+            ->postJson('/api/biometric/device/register', $payload);
+
+        $response->assertOk()->assertJsonStructure(['device_id', 'device_token', 'message']);
+
+        $device = BiometricDevice::where('device_uid', 'ESP32-NEW-ZERO-TOUCH')->firstOrFail();
+        $this->assertSame(hash('sha256', $response->json('device_token')), $device->api_token_hash);
+    }
 }

@@ -48,6 +48,7 @@ class AppServiceProvider extends ServiceProvider
         $this->registerNotificationEvents();
         $this->registerAuditObservers();
         $this->registerAuthAuditListeners();
+        $this->registerSchedulerTracking();
     }
 
     /**
@@ -117,10 +118,25 @@ class AppServiceProvider extends ServiceProvider
 
         // Record scheduler heartbeat for system monitoring health checks
         $schedule
-            ->call(fn () => \Illuminate\Support\Facades\Cache::put('scheduler_last_heartbeat', now()->toIso8601String(), 120))
+            ->call(fn () => app(\App\Services\ScheduledJobService::class)->recordHeartbeat('scheduler'))
             ->everyMinute()
             ->name('record-scheduler-heartbeat')
             ->withoutOverlapping();
+    }
+
+    private function registerSchedulerTracking(): void
+    {
+        Event::listen(\Illuminate\Console\Events\ScheduledTaskStarting::class, function ($event) {
+            app(\App\Services\ScheduledJobService::class)->handleTaskStarting($event);
+        });
+
+        Event::listen(\Illuminate\Console\Events\ScheduledTaskFinished::class, function ($event) {
+            app(\App\Services\ScheduledJobService::class)->handleTaskFinished($event);
+        });
+
+        Event::listen(\Illuminate\Console\Events\ScheduledTaskFailed::class, function ($event) {
+            app(\App\Services\ScheduledJobService::class)->handleTaskFailed($event);
+        });
     }
 
     private function registerNotificationEvents(): void

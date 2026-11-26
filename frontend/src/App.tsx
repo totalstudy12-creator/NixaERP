@@ -24,11 +24,13 @@ const EditInvoicePage = lazy(() => import('./pages/EditInvoicePage').then((m) =>
 const ManualOrdersPage = lazy(() => import('./pages/ManualOrdersPage').then((m) => ({ default: m.ManualOrdersPage })));
 const AuditLogsPage = lazy(() => import('./pages/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })));
 const SystemAuditMonitoringPage = lazy(() => import('./pages/SystemAuditMonitoringPage').then((m) => ({ default: m.SystemAuditMonitoringPage })));
+const ScheduledJobsPage = lazy(() => import('./pages/ScheduledJobsPage').then((m) => ({ default: m.ScheduledJobsPage })));
 const SalesPOSPage = lazy(() => import('./pages/SalesPOSPage').then((m) => ({ default: m.SalesPOSPage })));
 const PurchasePage = lazy(() => import('./pages/PurchasePage').then((m) => ({ default: m.PurchasePage })));
 const BackupRestorePage = lazy(() => import('./pages/BackupRestorePage').then((m) => ({ default: m.BackupRestorePage })));
 const EmployeesPage = lazy(() => import('./pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
 const AttendancePage = lazy(() => import('./pages/AttendancePage').then((m) => ({ default: m.AttendancePage })));
+const BiometricDevicesPage = lazy(() => import('./pages/BiometricDevicesPage').then((m) => ({ default: m.BiometricDevicesPage })));
 const PayrollPage = lazy(() => import('./pages/PayrollPage').then((m) => ({ default: m.PayrollPage })));
 const HrPayrollPage = lazy(() => import('./pages/HrPayrollPage').then((m) => ({ default: m.HrPayrollPage })));
 const MediaLibraryPage = lazy(() => import('./pages/MediaLibraryPage').then((m) => ({ default: m.MediaLibraryPage })));
@@ -282,6 +284,16 @@ const protectedRoutes: ProtectedRouteDef[] = [
   { path: 'employees', element: <EmployeesPage />, permissions: ['view employees'] },
   { path: 'attendance', element: <AttendancePage />, permissions: ['view attendance'] },
   {
+    path: 'hr/biometric-devices',
+    element: <BiometricDevicesPage />,
+    permissions: ['biometric.devices.view', 'view attendance'],
+  },
+  {
+    path: 'biometric-devices',
+    element: <BiometricDevicesPage />,
+    permissions: ['biometric.devices.view', 'view attendance'],
+  },
+  {
     path: 'payroll',
     element: <PayrollPage />,
     permissions: ['payroll.view', 'view payroll', 'payroll:view'],
@@ -383,12 +395,22 @@ const protectedRoutes: ProtectedRouteDef[] = [
   {
     path: 'system/audit-monitoring',
     element: <SystemAuditMonitoringPage />,
-    permissions: ['system.monitoring.view', 'system.audit.view', 'view settings', 'view users'],
+    permissions: ['system.monitoring.view', 'system.audit.view', 'audit_logs.view', 'view health'],
   },
   {
     path: 'audit-monitoring',
     element: <SystemAuditMonitoringPage />,
-    permissions: ['system.monitoring.view', 'system.audit.view', 'view settings', 'view users'],
+    permissions: ['system.monitoring.view', 'system.audit.view', 'audit_logs.view', 'view health'],
+  },
+  {
+    path: 'system/scheduled-jobs',
+    element: <ScheduledJobsPage />,
+    permissions: ['system.scheduled_jobs.view', 'system.monitoring.view', 'view settings', 'view users'],
+  },
+  {
+    path: 'scheduled-jobs',
+    element: <ScheduledJobsPage />,
+    permissions: ['system.scheduled_jobs.view', 'system.monitoring.view', 'view settings', 'view users'],
   },
 
   /* Company / generic — accessible to any authenticated user */

@@ -19,6 +19,21 @@ export interface AuthUser {
   avatar_url?: string | null;
   two_factor_enabled?: boolean;
 
+  company_id?: number | null;
+  company_name?: string | null;
+  company_code?: string | null;
+  branch_id?: number | null;
+  branch_name?: string | null;
+  branch_code?: string | null;
+  tenant_scope?: 'global' | 'company' | 'branch' | string;
+  can_switch_context?: boolean;
+  can_switch_company?: boolean;
+  can_switch_branch?: boolean;
+  active_company_id?: number | null;
+  active_branch_id?: number | null;
+  active_company_name?: string | null;
+  active_branch_name?: string | null;
+
   roles: AuthRole[];
   permissions: AuthPermission[];
 
@@ -164,6 +179,21 @@ function normalizeUser(raw: unknown): AuthUser | null {
     bio: (source.bio as string | null | undefined) ?? null,
     avatar_url: (source.avatar_url as string | null | undefined) ?? null,
     two_factor_enabled: Boolean(source.two_factor_enabled),
+
+    company_id: source.company_id ? Number(source.company_id) : null,
+    company_name: (source.company_name as string | null | undefined) ?? null,
+    company_code: (source.company_code as string | null | undefined) ?? null,
+    branch_id: source.branch_id ? Number(source.branch_id) : null,
+    branch_name: (source.branch_name as string | null | undefined) ?? null,
+    branch_code: (source.branch_code as string | null | undefined) ?? null,
+    tenant_scope: (source.tenant_scope as string | undefined) ?? 'branch',
+    can_switch_context: Boolean(source.can_switch_context),
+    can_switch_company: Boolean(source.can_switch_company),
+    can_switch_branch: Boolean(source.can_switch_branch),
+    active_company_id: source.active_company_id ? Number(source.active_company_id) : null,
+    active_branch_id: source.active_branch_id ? Number(source.active_branch_id) : null,
+    active_company_name: (source.active_company_name as string | null | undefined) ?? null,
+    active_branch_name: (source.active_branch_name as string | null | undefined) ?? null,
 
     roles,
     permissions,

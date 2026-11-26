@@ -165,6 +165,16 @@ const formatDate = (raw: string | Date | null | undefined): string => {
   return new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }).format(d);
 };
 
+const formatDateTime = (raw: string | Date | null | undefined): string => {
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  return new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  }).format(d);
+};
+
 const pctChange = (current: number, prev: number): number | null => {
   if (!Number.isFinite(current) || !Number.isFinite(prev) || prev === 0) return null;
   return ((current - prev) / Math.abs(prev)) * 100;
@@ -426,12 +436,34 @@ export function DashboardPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { showSuccess, showError } = useNotification();
 
-  const { can } = usePermission();
+  const { can, isSuperAdmin } = usePermission();
   const canViewFinancials = can('reports.view') || can('view accounting statements') || true;
   const canViewProfit = can('reports.view') || can('view sales reports') || true;
   const canViewInventory = can('inventory.view') || can('view inventory') || true;
   const canExport = can('reports.export') || true;
   const canUseAI = can('ai.chat') || true;
+
+  const canViewAuditTrail =
+    isSuperAdmin ||
+    can('system.monitoring.view') ||
+    can('system.audit.view') ||
+    can('audit_logs.view') ||
+    can('audit.view') ||
+    can('view audit logs') ||
+    can('view dashboard login activity') ||
+    can('view admin login activity');
+
+  const canViewSystemMonitoring =
+    isSuperAdmin ||
+    can('system.monitoring.view') ||
+    can('view health');
+
+  const availableTabs = useMemo(() => {
+    return TABS.filter((tab) => {
+      if (tab.id === 'activity') return canViewAuditTrail;
+      return true;
+    });
+  }, [canViewAuditTrail]);
 
   const activeTab = (searchParams.get('tab') as DashboardTab) || 'overview';
   const dateRange = (searchParams.get('period') as DateRangeKey) || 'this_financial_year';
@@ -489,6 +521,7 @@ export function DashboardPage() {
     setMapPosition({ coordinates: [85.8, 25.85], zoom: 1 });
   }, []);
   const [recentLogins, setRecentLogins] = useState<any[]>([]);
+  const [recentActivity, setRecentActivity] = useState<any[]>([]);
   const [inventorySummary, setInventorySummary] = useState<any>(null);
   const [lowStockProducts, setLowStockProducts] = useState<any[]>([]);
   const [employeeStatusBuckets, setEmployeeStatusBuckets] = useState({ total: 0, active: 0, onLeave: 0, inactive: 0 });
@@ -508,6 +541,12 @@ export function DashboardPage() {
       return next;
     }, { replace: true });
   }, [setSearchParams]);
+
+  useEffect(() => {
+    if (activeTab === 'activity' && !canViewAuditTrail) {
+      updateFilter({ tab: 'overview' });
+    }
+  }, [activeTab, canViewAuditTrail, updateFilter]);
 
   const queryPayload = useMemo(() => {
     const bounds = getDateRangeBounds(dateRange, customFrom, customTo);
@@ -575,10 +614,14 @@ export function DashboardPage() {
       const tasks: Promise<any>[] = [];
       const taskNames: string[] = [];
 
-      // Overview Tab needs Sales & Purchase Trend for the Monthly Sales vs Purchases chart
+      // Overview Tab needs Sales & Purchase Trend for chart and Recent Activity audit stream
       if (activeTab === 'overview' || activeTab === 'sales') {
         tasks.push(apiClient.getSalesPurchaseTrend(queryPayload));
         taskNames.push('trend');
+        if (activeTab === 'overview' && canViewAuditTrail) {
+          tasks.push(apiClient.getAuditLogs({ per_page: 8 }));
+          taskNames.push('recentActivity');
+        }
       }
 
       if (activeTab === 'sales') {
@@ -606,7 +649,7 @@ export function DashboardPage() {
       } else if (activeTab === 'hr') {
         tasks.push(apiClient.getEmployees());
         taskNames.push('emp');
-      } else if (activeTab === 'activity') {
+      } else if (activeTab === 'activity' && canViewAuditTrail) {
         tasks.push(apiClient.getLoginActivity());
         taskNames.push('audit');
       }
@@ -621,6 +664,9 @@ export function DashboardPage() {
           if (name === 'trend') {
             const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
             setSalesPurchaseTrend(Array.isArray(list) ? list : []);
+          } else if (name === 'recentActivity') {
+            const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
+            setRecentActivity(Array.isArray(list) ? list : []);
           } else if (name === 'recv') {
             const u = unwrapData(val); const list = Array.isArray(u) ? u : (u?.data || []);
             setReceivablesAging(Array.isArray(list) ? list : []);
@@ -786,8 +832,8 @@ export function DashboardPage() {
   } as const;
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-50 via-white to-slate-50/60 px-4 py-6 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1600px] space-y-6">
+    <div className="min-h-full bg-gradient-to-b from-slate-50 via-white to-slate-50/60">
+      <div className="mx-auto w-full max-w-[1900px] space-y-5 p-3 sm:p-4 lg:space-y-6 lg:p-6">
 
         {/* ─────── Header ─────── */}
         <header className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -1034,7 +1080,7 @@ export function DashboardPage() {
 
         {/* ─────── Tabs ─────── */}
         <nav className="flex items-center gap-1 overflow-x-auto rounded-2xl border border-slate-200/70 bg-white p-1.5 shadow-sm">
-          {TABS.map((tab) => {
+          {availableTabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
             return (
@@ -1294,6 +1340,99 @@ export function DashboardPage() {
                 )}
               </div>
             </section>
+
+            {/* ─────── Recent Enterprise Activity ─────── */}
+            {canViewAuditTrail && (
+              <section className={CARD_CHROME}>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                <div className="flex items-center gap-2.5">
+                  <div className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-50 text-indigo-600">
+                    <FiShield size={16} />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">Recent Enterprise Activity</h2>
+                    <p className="text-xs text-slate-500">Live operational & security audit trail with user attribution</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updateFilter({ tab: 'activity' })}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition-colors"
+                >
+                  <span>View Full Audit Trail</span>
+                  <FiArrowRight size={13} />
+                </button>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-100 bg-slate-50/70 text-slate-500 font-medium">
+                    <tr>
+                      <th className="py-2.5 px-4">Timestamp</th>
+                      <th className="py-2.5 px-4">Module</th>
+                      <th className="py-2.5 px-4">Action</th>
+                      <th className="py-2.5 px-4">Actor</th>
+                      <th className="py-2.5 px-4">Description / Target</th>
+                      <th className="py-2.5 px-4 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {recentActivity.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-xs text-slate-400">
+                          No recent system activity recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      recentActivity.slice(0, 8).map((log: any, idx: number) => {
+                        const mod = (log.module || '').toLowerCase();
+                        const moduleColor =
+                          mod === 'sales' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' :
+                          mod === 'purchases' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                          mod === 'finance' || mod === 'banking' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                          mod === 'security' ? 'bg-rose-50 text-rose-700 border-rose-200' :
+                          mod === 'crm' ? 'bg-cyan-50 text-cyan-700 border-cyan-200' :
+                          mod === 'inventory' ? 'bg-purple-50 text-purple-700 border-purple-200' :
+                          'bg-slate-100 text-slate-700 border-slate-200';
+
+                        return (
+                          <tr key={log.id || log.event_id || idx} className="hover:bg-slate-50/60 transition-colors">
+                            <td className="py-2.5 px-4 text-slate-500 whitespace-nowrap font-mono text-[11px]">
+                              {formatDateTime(log.timestamp || log.created_at)}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${moduleColor}`}>
+                                {log.module || 'System'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 font-mono font-medium text-slate-800 text-[11px]">
+                              {log.action}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-700">
+                              <div className="font-medium text-slate-800">{log.user_name || log.user?.name || 'System'}</div>
+                              <div className="text-[10px] text-slate-400">{log.user_email || log.user?.email || log.ip_address || '—'}</div>
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-600 max-w-xs truncate">
+                              {log.message || (log.resource_type ? `${log.resource_type} #${log.resource_id}` : '—')}
+                            </td>
+                            <td className="py-2.5 px-4 text-center">
+                              <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                log.status === 'success' ? 'bg-emerald-100 text-emerald-700' :
+                                log.status === 'warning' ? 'bg-amber-100 text-amber-700' :
+                                'bg-rose-100 text-rose-700'
+                              }`}>
+                                {log.status || 'success'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            )}
           </div>
         )}
 
@@ -2017,7 +2156,7 @@ export function DashboardPage() {
         )}
 
         {/* ─────── TAB 7: AUDIT ─────── */}
-        {activeTab === 'activity' && (
+        {activeTab === 'activity' && canViewAuditTrail && (
           <section className={CARD_CHROME}>
             <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-4">
               <div className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-50 text-indigo-600"><FiShield size={14} /></div>

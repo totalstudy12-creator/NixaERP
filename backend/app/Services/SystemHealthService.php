@@ -13,8 +13,12 @@ class SystemHealthService
     /**
      * Perform a live diagnostic check of all core system components.
      */
-    public static function checkHealth(): array
+    public static function checkHealth(bool $forceFresh = false): array
     {
+        if (!$forceFresh && Cache::has('system_health_snapshot')) {
+            return Cache::get('system_health_snapshot');
+        }
+
         $dbHealth = self::checkDatabase();
         $cacheHealth = self::checkCache();
         $queueHealth = self::checkQueue();
@@ -37,7 +41,7 @@ class SystemHealthService
             $overallStatus = 'warning';
         }
 
-        return [
+        $result = [
             'status'         => $overallStatus,
             'timestamp'      => now()->toIso8601String(),
             'app_version'    => config('app.version', '1.2.3'),
@@ -50,6 +54,10 @@ class SystemHealthService
             'storage'        => $storageHealth,
             'runtime'        => $runtimeHealth,
         ];
+
+        Cache::put('system_health_snapshot', $result, 5);
+
+        return $result;
     }
 
     private static function checkDatabase(): array
@@ -70,17 +78,22 @@ class SystemHealthService
             $dbSizeMb = 0.0;
 
             try {
-                $tablesRes = DB::select("
-                    SELECT count(*) as total_tables,
-                           round(sum(data_length + index_length) / 1024 / 1024, 2) as size_mb
-                    FROM information_schema.TABLES
-                    WHERE table_schema = ?
-                ", [$dbName]);
+                $dbStats = Cache::remember("sys_health_db_stats_{$dbName}", 60, function () use ($dbName) {
+                    $tablesRes = DB::select("
+                        SELECT count(*) as total_tables,
+                               round(sum(data_length + index_length) / 1024 / 1024, 2) as size_mb
+                        FROM information_schema.TABLES
+                        WHERE table_schema = ?
+                    ", [$dbName]);
 
-                if (!empty($tablesRes)) {
-                    $tableCount = (int) ($tablesRes[0]->total_tables ?? 0);
-                    $dbSizeMb = (float) ($tablesRes[0]->size_mb ?? 0.0);
-                }
+                    return [
+                        'total_tables' => (int) ($tablesRes[0]->total_tables ?? 0),
+                        'size_mb'      => (float) ($tablesRes[0]->size_mb ?? 0.0),
+                    ];
+                });
+
+                $tableCount = $dbStats['total_tables'] ?? 0;
+                $dbSizeMb = $dbStats['size_mb'] ?? 0.0;
             } catch (\Throwable) {}
 
             return [

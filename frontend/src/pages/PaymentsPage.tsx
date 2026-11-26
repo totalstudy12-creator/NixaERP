@@ -446,6 +446,8 @@ export function PaymentsPage() {
   const { can, isSuperAdmin } = usePermission();
   const loadingUser = useAuthStore((s) => s.loadingUser);
   const hasUser = useAuthStore((s) => Boolean(s.user));
+  const authUser = useAuthStore((s) => s.user);
+  const isBranchLocked = Boolean(authUser?.tenant_scope === 'branch' || (authUser && !authUser.can_switch_context && authUser.company_id));
 
   const canViewPayments   = isSuperAdmin || can('view payments');
   const canCreatePayment  = isSuperAdmin || can('create payments');
@@ -494,6 +496,16 @@ export function PaymentsPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (authUser?.company_id && !form.company_id) {
+      setForm((p) => ({
+        ...p,
+        company_id: authUser.active_company_id || authUser.company_id || 0,
+        branch_id: authUser.active_branch_id || authUser.branch_id || undefined,
+      }));
+    }
+  }, [authUser]);
 
   const [form, setForm] = useState<PaymentForm>({
     company_id: 0,
@@ -1826,22 +1838,36 @@ export function PaymentsPage() {
                   <div className="grid gap-4 border-t border-slate-100 p-4 sm:grid-cols-2">
                     <div>
                       <label className="mb-1.5 block text-xs font-semibold">Company *</label>
-                      <select value={form.company_id}
-                        onChange={(e) => setForm((x) => ({ ...x, company_id: Number(e.target.value), branch_id: undefined, invoice_id: null }))}
-                        className={`h-10 w-full rounded-xl border bg-white px-3 text-sm outline-none ${formErrors.company_id ? 'border-rose-400 ring-4 ring-rose-100' : 'border-slate-200'}`}>
-                        <option value={0}>Select company</option>
-                        {companies.map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}
-                      </select>
+                      {isBranchLocked ? (
+                        <div className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 flex items-center justify-between text-sm font-medium text-slate-700">
+                          <span>{authUser?.active_company_name || authUser?.company_name || 'Assigned Company'}</span>
+                          <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold">Assigned</span>
+                        </div>
+                      ) : (
+                        <select value={form.company_id}
+                          onChange={(e) => setForm((x) => ({ ...x, company_id: Number(e.target.value), branch_id: undefined, invoice_id: null }))}
+                          className={`h-10 w-full rounded-xl border bg-white px-3 text-sm outline-none ${formErrors.company_id ? 'border-rose-400 ring-4 ring-rose-100' : 'border-slate-200'}`}>
+                          <option value={0}>Select company</option>
+                          {companies.map((c) => (<option key={c.id} value={c.id}>{c.name}</option>))}
+                        </select>
+                      )}
                     </div>
 
                     <div>
                       <label className="mb-1.5 block text-xs font-semibold">Branch</label>
-                      <select value={form.branch_id || ''} disabled={!form.company_id}
-                        onChange={(e) => setForm((x) => ({ ...x, branch_id: e.target.value ? Number(e.target.value) : undefined, invoice_id: null }))}
-                        className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50">
-                        <option value="">{form.company_id ? 'Select branch' : 'Select company first'}</option>
-                        {formBranches.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
-                      </select>
+                      {isBranchLocked && (authUser?.active_branch_id || authUser?.branch_id) ? (
+                        <div className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 flex items-center justify-between text-sm font-medium text-slate-700">
+                          <span>{authUser?.active_branch_name || authUser?.branch_name || 'Assigned Branch'}</span>
+                          <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold">Assigned</span>
+                        </div>
+                      ) : (
+                        <select value={form.branch_id || ''} disabled={!form.company_id}
+                          onChange={(e) => setForm((x) => ({ ...x, branch_id: e.target.value ? Number(e.target.value) : undefined, invoice_id: null }))}
+                          className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm disabled:bg-slate-50">
+                          <option value="">{form.company_id ? 'Select branch' : 'Select company first'}</option>
+                          {formBranches.map((b) => (<option key={b.id} value={b.id}>{b.name}</option>))}
+                        </select>
+                      )}
                     </div>
 
                     <div>

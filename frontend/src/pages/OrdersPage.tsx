@@ -94,6 +94,8 @@ interface OrderItem {
 interface Order {
   id: number;
   company_id: number;
+  branch_id?: number | null;
+  branch?: Branch | null;
   customer_id: number;
   customer?: Customer | null;
   quotation_id: number | null;
@@ -120,6 +122,7 @@ interface Order {
 }
 interface OrderFormData {
   company_id: string | number;
+  branch_id?: string | number;
   customer_id: string | number;
   quotation_id: string | number;
   order_no: string;
@@ -564,6 +567,8 @@ export function OrdersPage() {
   const { can, isSuperAdmin } = usePermission();
   const loadingUser = useAuthStore((s) => s.loadingUser);
   const hasUser = useAuthStore((s) => Boolean(s.user));
+  const authUser = useAuthStore((s) => s.user);
+  const isBranchLocked = Boolean(authUser?.tenant_scope === 'branch' || (authUser && !authUser.can_switch_context && authUser.company_id));
 
   /* ---- Capability flags ---- */
   const canViewOrders      = isSuperAdmin || can('view orders');
@@ -582,6 +587,19 @@ export function OrdersPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterSource, setFilterSource] = useState<string>('all');
+  const [filterBranchId, setFilterBranchId] = useState<number | null>(null);
+  /* ── Auto-prefill tenant context for employee ── */
+  useEffect(() => {
+    if (authUser?.company_id && !formData.company_id) {
+      const coId = authUser.active_company_id || authUser.company_id;
+      const brId = authUser.active_branch_id || authUser.branch_id || '';
+      setFormData((p) => ({
+        ...p,
+        company_id: coId,
+        branch_id: brId,
+      }));
+    }
+  }, [authUser]);
   const [filterCompanyId, setFilterCompanyId] = useState<number | undefined>(undefined);
   const [filterDateFrom, setFilterDateFrom] = useState('');
   const [filterDateTo, setFilterDateTo] = useState('');
@@ -592,6 +610,7 @@ export function OrdersPage() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [formData, setFormData] = useState<OrderFormData>({
     company_id: '',
+    branch_id: '',
     customer_id: '',
     quotation_id: '',
     order_no: '',
@@ -718,6 +737,7 @@ export function OrdersPage() {
     if (filterStatus !== 'all') filtered = filtered.filter((o) => o.status === filterStatus);
     if (filterSource !== 'all') filtered = filtered.filter((o) => o.source === filterSource);
     if (filterCompanyId) filtered = filtered.filter((o) => o.company_id === filterCompanyId);
+    if (filterBranchId) filtered = filtered.filter((o) => o.branch_id === filterBranchId);
     if (filterDateFrom) {
       filtered = filtered.filter((o) => ((o.created_at || '').slice(0, 10)) >= filterDateFrom);
     }
@@ -1046,6 +1066,7 @@ export function OrdersPage() {
     const isPartial = formData.is_partial || (paymentAmount > 0 && paymentAmount < total);
     const payload = {
       company_id: parseInt(String(formData.company_id)),
+      branch_id: formData.branch_id ? parseInt(String(formData.branch_id)) : null,
       customer_id: parseInt(String(formData.customer_id)),
       quotation_id: formData.quotation_id ? parseInt(String(formData.quotation_id)) : null,
       order_no: editingId ? formData.order_no : formData.order_no || undefined,
@@ -1080,6 +1101,7 @@ export function OrdersPage() {
           try {
             await apiClient.createPayment({
               company_id: parseInt(String(formData.company_id)),
+      branch_id: formData.branch_id ? parseInt(String(formData.branch_id)) : null,
               invoice_id: null,
               reference_no: savedOrder.order_no,
               amount: paymentAmount,
@@ -1220,6 +1242,23 @@ export function OrdersPage() {
     required = false,
     readOnly = false
   ) => {
+    if ((field === 'company_id' || field === 'branch_id') && isBranchLocked) {
+      const displayLabel = field === 'company_id'
+        ? (authUser?.active_company_name || authUser?.company_name || 'Assigned Company')
+        : (authUser?.active_branch_name || authUser?.branch_name || 'Assigned Branch');
+      return (
+        <div className="min-w-0">
+          <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+            {label} {required && <span className="text-rose-500">*</span>}
+          </label>
+          <div className="h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3.5 flex items-center justify-between text-sm font-medium text-slate-700">
+            <span>{displayLabel}</span>
+            <span className="text-xs bg-slate-200 text-slate-600 px-2 py-0.5 rounded-md font-semibold">Assigned</span>
+          </div>
+        </div>
+      );
+    }
+
     const value = (formData as unknown as Record<string, unknown>)[field] ?? '';
     const id = `field-${field}`;
     const hasError = formErrors[field];
@@ -2348,7 +2387,15 @@ export function OrdersPage() {
                       true
                     )}
 
-                    <div className="min-w-0 sm:col-span-2 lg:col-span-2">
+                    {renderField(
+                      'Branch',
+                      'branch_id',
+                      'select',
+                      branches?.filter((b) => !formData.company_id || b.company_id === Number(formData.company_id))?.map((b) => ({ id: b.id, name: b.name })),
+                      false
+                    )}
+
+                    <div className="min-w-0 sm:col-span-2 lg:col-span-1">
                       <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
                         Customer <span className="text-rose-500">*</span>
                       </label>

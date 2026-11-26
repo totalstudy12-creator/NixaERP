@@ -10,6 +10,8 @@ use App\Http\Controllers\Api\BackupController;
 use App\Http\Controllers\Api\BackupSystemController;
 use App\Http\Controllers\Api\BiometricAttendanceController;
 use App\Http\Controllers\Api\BiometricDeviceController;
+use App\Http\Controllers\Api\BiometricEnrollmentController;
+use App\Http\Controllers\Api\BiometricFirmwareController;
 use App\Http\Controllers\Api\BiometricScanController;
 use App\Http\Controllers\Api\BranchController;
 use App\Http\Controllers\Api\CompanyController;
@@ -45,6 +47,7 @@ use App\Http\Controllers\Api\SalesReturnController;
 use App\Http\Controllers\Api\SettingsController;
 use App\Http\Controllers\Api\SocialAuthController;
 use App\Http\Controllers\Api\SupplierController;
+use App\Http\Controllers\Api\ScheduledJobController;
 use App\Http\Controllers\Api\SystemMonitoringController;
 use App\Http\Controllers\Api\TwoFactorController;
 use App\Http\Controllers\Api\UploadController;
@@ -104,6 +107,7 @@ Route::prefix('auth')->group(function () {
         Route::delete('sessions/{id}',           [AuthController::class, 'terminateSession']);
         Route::post('sessions/terminate-others', [AuthController::class, 'terminateOtherSessions']);
         Route::post('change-password',           [PasswordManagementController::class, 'changePassword']);
+        Route::post('switch-context',            [AuthController::class, 'switchContext']);
 
         Route::prefix('2fa')->group(function () {
             Route::get('status',                 [TwoFactorController::class, 'status']);
@@ -122,9 +126,14 @@ Route::get('me',       [AuthController::class, 'me'])->middleware('auth:sanctum'
 Route::get('profile',  [AuthController::class, 'profile'])->middleware('auth:sanctum');
 Route::put('profile',  [AuthController::class, 'updateProfile'])
     ->middleware(['auth:sanctum', 'permission:edit profile']);
+Route::post('tenant/switch-context', [AuthController::class, 'switchContext'])->middleware('auth:sanctum');
 
 /* ============ PUBLIC — device-token biometric / OAuth / webhooks ========= */
+Route::post('biometric/device/register', [BiometricDeviceController::class, 'register']);
 Route::post('biometric/device/heartbeat', [BiometricDeviceController::class, 'heartbeat'])->middleware('biometric.device');
+Route::get('biometric/device/commands', [BiometricDeviceController::class, 'pendingCommands'])->middleware('biometric.device');
+Route::post('biometric/device/commands/{uuid}/ack', [BiometricDeviceController::class, 'acknowledgeCommand'])->middleware('biometric.device');
+Route::get('biometric/device/ota/binary/{firmware}', [BiometricFirmwareController::class, 'downloadBinary'])->middleware('biometric.device');
 Route::post('biometric/attendance', [BiometricAttendanceController::class, 'store'])->middleware('biometric.device');
 Route::post('biometric/offline/sync', [OfflineSyncController::class, 'batchSync'])->middleware('biometric.device');
 Route::get('biometric/device/pending-enrollment', [BiometricDeviceController::class, 'pendingEnrollment'])->middleware('biometric.device');
@@ -404,8 +413,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('financial-accounts/{id}', [AccountingController::class, 'update'])->middleware('permission:income_expenses.manage_accounts');
 
     /* --------------------------- Biometric ----------------------------- */
-    Route::post('biometric/device/register', [BiometricDeviceController::class, 'register'])->middleware('permission:register biometric device');
     Route::post('biometric/device/{device}/enroll', [BiometricDeviceController::class, 'startEnrollment'])->middleware('permission:start device enrollment');
+    Route::post('biometric/devices/{device}/reset-token', [BiometricDeviceController::class, 'resetToken'])->middleware('permission:biometric.devices.manage');
 
     Route::get('financial-entries', [FinancialEntryController::class, 'index'])->middleware('permission:view payments');
     Route::post('financial-entries', [FinancialEntryController::class, 'store'])->middleware('permission:create payments');
@@ -533,9 +542,9 @@ Route::middleware('auth:sanctum')->group(function () {
     /* ---------------------- Banking & Reconciliation --------------------- */
     Route::prefix('banking')->group(function () {
         // Accounts & Balances
-        Route::get('accounts',                      [\App\Http\Controllers\Api\BankCashController::class, 'indexAccounts'])->middleware('permission:banking.accounts.view');
+        Route::get('accounts',                      [\App\Http\Controllers\Api\BankCashController::class, 'indexAccounts'])->middleware('permission:banking.accounts.view,payments.view,payments.create,payments.edit');
         Route::post('accounts',                     [\App\Http\Controllers\Api\BankCashController::class, 'storeAccount'])->middleware('permission:banking.accounts.manage');
-        Route::get('accounts/{id}',                 [\App\Http\Controllers\Api\BankCashController::class, 'showAccount'])->middleware('permission:banking.accounts.view');
+        Route::get('accounts/{id}',                 [\App\Http\Controllers\Api\BankCashController::class, 'showAccount'])->middleware('permission:banking.accounts.view,payments.view');
         Route::put('accounts/{id}',                 [\App\Http\Controllers\Api\BankCashController::class, 'updateAccount'])->middleware('permission:banking.accounts.manage');
         Route::delete('accounts/{id}',              [\App\Http\Controllers\Api\BankCashController::class, 'destroyAccount'])->middleware('permission:banking.accounts.manage');
 
@@ -704,7 +713,26 @@ Route::middleware('auth:sanctum')->group(function () {
     });
 
     /* --------------------------- Biometric ----------------------------- */
-    Route::get('biometric/devices',         [BiometricDeviceController::class, 'index'])->middleware('permission:view biometric devices');
+    Route::get('biometric/devices',                    [BiometricDeviceController::class, 'index'])->middleware('permission:biometric.devices.view');
+    Route::get('biometric/devices/{id}',               [BiometricDeviceController::class, 'show'])->middleware('permission:biometric.devices.view');
+    Route::post('biometric/devices/{device}/restart',  [BiometricDeviceController::class, 'restart'])->middleware('permission:biometric.devices.manage');
+    Route::post('biometric/devices/{device}/configure-wifi', [BiometricDeviceController::class, 'configureWifi'])->middleware('permission:biometric.devices.network.manage');
+    Route::get('biometric/devices/{device}/commands',  [BiometricDeviceController::class, 'commands'])->middleware('permission:biometric.devices.audit.view');
+    Route::put('biometric/devices/{device}',           [BiometricDeviceController::class, 'update'])->middleware('permission:biometric.devices.manage');
+    Route::delete('biometric/devices/{device}',        [BiometricDeviceController::class, 'destroy'])->middleware('permission:biometric.devices.manage');
+
+    // Fingerprint Management
+    Route::get('biometric/devices/{device}/enrollments',     [BiometricEnrollmentController::class, 'index'])->middleware('permission:biometric.fingerprints.view');
+    Route::post('biometric/devices/{device}/enroll-fingerprint', [BiometricEnrollmentController::class, 'enroll'])->middleware('permission:biometric.fingerprints.enroll');
+    Route::delete('biometric/devices/{device}/enrollments/{enrollment}', [BiometricEnrollmentController::class, 'destroy'])->middleware('permission:biometric.fingerprints.delete');
+    Route::post('biometric/devices/{device}/replace-fingerprint/{enrollment}', [BiometricEnrollmentController::class, 'replace'])->middleware('permission:biometric.fingerprints.enroll');
+    Route::post('biometric/devices/{device}/clear-fingerprints', [BiometricDeviceController::class, 'clearAllFingerprints'])->middleware('permission:biometric.fingerprints.delete');
+
+    // Remote OTA Firmware Management
+    Route::get('biometric/firmwares',                  [BiometricFirmwareController::class, 'index'])->middleware('permission:biometric.devices.firmware.update');
+    Route::post('biometric/firmwares',                 [BiometricFirmwareController::class, 'upload'])->middleware('permission:biometric.devices.firmware.update');
+    Route::post('biometric/devices/{device}/trigger-ota', [BiometricFirmwareController::class, 'triggerOta'])->middleware('permission:biometric.devices.firmware.update');
+
     Route::get('biometric/scans',           [BiometricScanController::class, 'liveFeed'])->middleware('permission:view biometric scans');
     Route::get('biometric/offline/pending', [BiometricScanController::class, 'pendingQueue'])->middleware('permission:view biometric offline pending');
     Route::get('biometric/unknown-fingers', [BiometricScanController::class, 'unknownFingers'])->middleware('permission:view unknown fingers');
@@ -715,9 +743,6 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::post('biometric/device/{device}/sync',     [BiometricDeviceController::class, 'sync'])->middleware('permission:sync biometric device');
     Route::post('biometric/device/{device}/settings', [BiometricDeviceController::class, 'updateSettings'])->middleware('permission:update biometric device settings');
-    Route::post('biometric/device/{device}/restart',  [BiometricDeviceController::class, 'restart'])->middleware('permission:restart biometric device');
-    Route::put('biometric/device/{device}',           [BiometricDeviceController::class, 'update'])->middleware('permission:update biometric device');
-    Route::delete('biometric/device/{device}',        [BiometricDeviceController::class, 'destroy'])->middleware('permission:delete biometric device');
 
     /* --------------------------- File Uploads -------------------------- */
     Route::get('uploads',          [UploadController::class, 'index'])->middleware('permission:view uploads');
@@ -829,6 +854,22 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('health/recheck',           [SystemMonitoringController::class, 'health'])->middleware('permission:system.monitoring.manage');
         Route::post('audit/verify-integrity',   [SystemMonitoringController::class, 'verifyAuditIntegrity'])->middleware('permission:system.audit.view');
         Route::post('retention/prune',          [SystemMonitoringController::class, 'pruneTelemetry'])->middleware('permission:system.monitoring.manage');
+        Route::post('telemetry/reset',          [SystemMonitoringController::class, 'resetTelemetry'])->middleware('permission:system.monitoring.manage');
+    });
+
+    /* ------------------------- Scheduled Jobs & Queues Management ------------------------ */
+    Route::prefix('system/scheduled-jobs')->middleware('permission:system.scheduled_jobs.view,system.monitoring.view,system.scheduled_jobs.execute,system.scheduled_jobs.manage')->group(function () {
+        Route::get('overview',                  [ScheduledJobController::class, 'overview']);
+        Route::get('/',                         [ScheduledJobController::class, 'index']);
+        Route::get('history',                   [ScheduledJobController::class, 'history']);
+        Route::post('execute',                  [ScheduledJobController::class, 'execute'])->middleware('permission:system.scheduled_jobs.execute');
+        Route::post('toggle',                   [ScheduledJobController::class, 'toggle'])->middleware('permission:system.scheduled_jobs.manage');
+        Route::get('queues',                    [ScheduledJobController::class, 'queues']);
+        Route::get('queues/failed',             [ScheduledJobController::class, 'failedQueueJobs']);
+        Route::post('queues/failed/{id}/retry', [ScheduledJobController::class, 'retryFailedJob'])->middleware('permission:system.scheduled_jobs.retry');
+        Route::delete('queues/failed/{id}',     [ScheduledJobController::class, 'forgetFailedJob'])->middleware('permission:system.scheduled_jobs.retry');
+        Route::post('queues/failed/flush',      [ScheduledJobController::class, 'flushFailedJobs'])->middleware('permission:system.scheduled_jobs.retry');
+        Route::get('cpanel-guide',              [ScheduledJobController::class, 'cpanelGuide']);
     });
 
     /* ------------------------- Health / Backups ------------------------ */

@@ -4421,7 +4421,7 @@ export function PurchasePage() {
       const reference = `PAY-${payingPurchase.id}-${Date.now()}`;
       await apiClient.request('POST', '/payments', {
         company_id: companyId,
-        branch_id: payingPurchase.branch_id ?? 1,
+        branch_id: payingPurchase.branch_id || null,
         invoice_id: payingPurchase.id,
         reference_no: reference,
         ledger_reference: reference,

@@ -323,6 +323,10 @@ class CanonicalPermissionsSeeder extends Seeder
             'payroll.create',
             'payroll.approve',
             'payroll.export',
+            'biometric.devices.view',
+            'biometric.fingerprints.view',
+            'biometric.fingerprints.enroll',
+            'biometric.fingerprints.delete',
         ];
 
         $marketingCommon = [
@@ -338,6 +342,11 @@ class CanonicalPermissionsSeeder extends Seeder
             'settings.view',
             'settings.update',
             'audit.logs.view',
+            'biometric.devices.view',
+            'biometric.devices.manage',
+            'biometric.devices.network.manage',
+            'biometric.devices.firmware.update',
+            'biometric.devices.audit.view',
             'backup.view',
             'backup.create',
             'backup.restore',
@@ -441,6 +450,10 @@ class CanonicalPermissionsSeeder extends Seeder
                 'reports.export',
                 'reports.print',
                 'audit.logs.view',
+                'audit_logs.view',
+                'audit_logs.export',
+                'system.audit.view',
+                'system.audit.export',
             ],
 
             // Operations & Warehouses

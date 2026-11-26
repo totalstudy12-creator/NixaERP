@@ -18,6 +18,7 @@ use App\Models\ReturnItem;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Carbon\Carbon;
@@ -1980,18 +1981,49 @@ class ReportService
     public function getSalesPurchaseTrend(?int $companyId = null, ?int $branchId = null, $from = null, $to = null): array
     {
         [$fromDate, $toDate] = $this->validateDateRange($from, $to);
-        $sales = $this->getProfitLossMonthly($companyId, $branchId, $fromDate->format('Y-m-d'), $toDate->format('Y-m-d'))['data'] ?? [];
-        $purchases = $this->basePurchaseQuery($companyId, $branchId)->whereBetween('purchase_date', [$fromDate, $toDate])->get()->groupBy(fn ($p) => Carbon::parse($p->purchase_date)->format('Y-m'))->map(fn ($rows) => $rows->sum('grand_total'));
-        $months = [];
-        foreach ($sales as $row) {
-            $months[$row['month']] = ['month' => $row['month'], 'sales' => (float) $row['revenue'], 'purchases' => (float) ($purchases[$row['month']] ?? 0)];
-        }
-        foreach ($purchases as $month => $amount) {
-            if (!isset($months[$month])) $months[$month] = ['month' => $month, 'sales' => 0.0, 'purchases' => (float) $amount];
-            else $months[$month]['purchases'] = (float) $amount;
-        }
-        ksort($months);
-        return array_values($months);
+        $cacheKey = "sales_purchase_trend_{$companyId}_{$branchId}_" . $fromDate->format('Ymd') . '_' . $toDate->format('Ymd');
+
+        return Cache::remember($cacheKey, 60, function () use ($companyId, $branchId, $fromDate, $toDate) {
+            $invoices = $this->baseInvoiceQuery($companyId, $branchId)
+                ->whereBetween('invoice_date', [$fromDate, $toDate])
+                ->where(function ($q) {
+                    $q->whereNull('status')->orWhere('status', '!=', 'draft');
+                })
+                ->select(['id', 'invoice_date', 'total_amount', 'discount_amount'])
+                ->get();
+
+            $salesByMonth = [];
+            foreach ($invoices as $inv) {
+                $m = Carbon::parse($inv->invoice_date)->format('Y-m');
+                $netSales = (float) max(0, ($inv->total_amount ?? 0) - ($inv->discount_amount ?? 0));
+                $salesByMonth[$m] = ($salesByMonth[$m] ?? 0.0) + $netSales;
+            }
+
+            $purchases = $this->basePurchaseQuery($companyId, $branchId)
+                ->whereBetween('purchase_date', [$fromDate, $toDate])
+                ->select(['id', 'purchase_date', 'grand_total'])
+                ->get();
+
+            $purchasesByMonth = [];
+            foreach ($purchases as $p) {
+                $m = Carbon::parse($p->purchase_date)->format('Y-m');
+                $purchasesByMonth[$m] = ($purchasesByMonth[$m] ?? 0.0) + (float) ($p->grand_total ?? 0);
+            }
+
+            $allMonths = array_unique(array_merge(array_keys($salesByMonth), array_keys($purchasesByMonth)));
+            sort($allMonths);
+
+            $result = [];
+            foreach ($allMonths as $month) {
+                $result[] = [
+                    'month'     => $month,
+                    'sales'     => round($salesByMonth[$month] ?? 0.0, 2),
+                    'purchases' => round($purchasesByMonth[$month] ?? 0.0, 2),
+                ];
+            }
+
+            return $result;
+        });
     }
 
     public function getVendorLedger(?int $companyId = null, ?int $branchId = null, $vendorId = null, $from = null, $to = null, int $page = 1, int $perPage = 100): array

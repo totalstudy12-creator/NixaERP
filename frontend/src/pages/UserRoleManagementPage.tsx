@@ -92,11 +92,30 @@ interface User {
   id: number;
   name: string;
   email: string;
+  phone?: string | null;
+  company_id?: number | null;
+  company_name?: string | null;
+  branch_id?: number | null;
+  branch_name?: string | null;
+  tenant_scope?: string;
   email_verified_at?: string | null;
   roles: UserRole[];
   role_names?: string[];
   created_at?: string;
   updated_at?: string;
+}
+
+interface CompanyOption {
+  id: number;
+  name: string;
+  code?: string;
+}
+
+interface BranchOption {
+  id: number;
+  name: string;
+  code?: string;
+  company_id: number;
 }
 
 interface AppLogEntry {
@@ -118,7 +137,7 @@ interface ApiErrorLike {
 
 const CACHE_TTL_MS = 300_000;
 const ROWS_PER_PAGE = 15;
-const USER_COLUMN_COUNT = 5;
+const USER_COLUMN_COUNT = 6;
 const ROLE_COLUMN_COUNT = 6;
 const TABLE_HEAD_CLASS = 'text-[11px] font-semibold uppercase tracking-wide text-slate-500';
 const SYSTEM_ADMIN_ROLE_NAMES = new Set(['Admin', 'Super Admin']);
@@ -602,6 +621,8 @@ export function UserRoleManagementPage() {
     email: '',
     password: '',
     phone: '',
+    companyId: '' as string | number,
+    branchId: '' as string | number,
     roleIds: [] as number[],
   });
   const [createUserError, setCreateUserError] = useState<string | null>(null);
@@ -613,10 +634,14 @@ export function UserRoleManagementPage() {
   const [roleSearch, setRoleSearch] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  /* User role assignment panel */
+  /* User role & tenant assignment panel */
   const [isUserPanelOpen, setIsUserPanelOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [userRoleForm, setUserRoleForm] = useState<{ roleIds: number[] }>({ roleIds: [] });
+  const [userTenantForm, setUserTenantForm] = useState<{ companyId: string | number; branchId: string | number }>({
+    companyId: '',
+    branchId: '',
+  });
 
   /* Role create / edit panel */
   const [isRolePanelOpen, setIsRolePanelOpen] = useState(false);
@@ -662,6 +687,20 @@ export function UserRoleManagementPage() {
   } = useApiCache<Permission[]>('permissions', async () => {
     const res = await apiClient.getPermissions();
     return unwrapList<Permission>(res);
+  });
+
+  const {
+    data: companies,
+  } = useApiCache<CompanyOption[]>('tenant_companies', async () => {
+    const res = await apiClient.request('GET', '/companies?all=1');
+    return unwrapList<CompanyOption>(res);
+  });
+
+  const {
+    data: branches,
+  } = useApiCache<BranchOption[]>('tenant_branches', async () => {
+    const res = await apiClient.request('GET', '/branches?all=1');
+    return unwrapList<BranchOption>(res);
   });
 
   const isLoading = usersLoading || rolesLoading || permsLoading;
@@ -743,6 +782,10 @@ export function UserRoleManagementPage() {
       if (!canAssignRoles) return;
       setSelectedUser(user);
       setUserRoleForm({ roleIds: (user.roles || []).map((r) => r.id) });
+      setUserTenantForm({
+        companyId: user.company_id ?? '',
+        branchId: user.branch_id ?? '',
+      });
       setIsUserPanelOpen(true);
     },
     [canAssignRoles],
@@ -773,13 +816,19 @@ export function UserRoleManagementPage() {
     if (!selectedUser || !canAssignRoles) return;
     setSubmitting(true);
     try {
-      await apiClient.assignRolesToUser(selectedUser.id, userRoleForm.roleIds);
-      showSuccess('Roles updated', `Roles for ${selectedUser.name} updated.`);
+      await Promise.all([
+        apiClient.assignRolesToUser(selectedUser.id, userRoleForm.roleIds),
+        apiClient.updateUser(selectedUser.id, {
+          company_id: userTenantForm.companyId ? Number(userTenantForm.companyId) : null,
+          branch_id: userTenantForm.branchId ? Number(userTenantForm.branchId) : null,
+        }),
+      ]);
+      showSuccess('User updated', `Roles and facility assignment for ${selectedUser.name} updated.`);
       safeLog({
         module: 'UserRoles',
-        action: 'Update roles',
+        action: 'Update user',
         status: 'success',
-        message: `Updated roles for ${selectedUser.name}`,
+        message: `Updated roles and facility for ${selectedUser.name}`,
       });
       setIsUserPanelOpen(false);
       setSelectedUser(null);
@@ -789,7 +838,7 @@ export function UserRoleManagementPage() {
     } finally {
       setSubmitting(false);
     }
-  }, [selectedUser, userRoleForm, refreshUsers, showError, showSuccess, canAssignRoles]);
+  }, [selectedUser, userRoleForm, userTenantForm, refreshUsers, showError, showSuccess, canAssignRoles]);
 
   const toggleUserRole = useCallback((roleId: number, checked: boolean) => {
     setUserRoleForm((prev) => ({
@@ -808,6 +857,8 @@ export function UserRoleManagementPage() {
       email: '',
       password: '',
       phone: '',
+      companyId: '',
+      branchId: '',
       roleIds: [],
     });
     setCreateUserError(null);
@@ -848,6 +899,8 @@ export function UserRoleManagementPage() {
         email: createUserForm.email.trim(),
         password: createUserForm.password,
         phone: createUserForm.phone.trim() || undefined,
+        company_id: createUserForm.companyId ? Number(createUserForm.companyId) : null,
+        branch_id: createUserForm.branchId ? Number(createUserForm.branchId) : null,
         role_ids: createUserForm.roleIds,
       });
 
@@ -860,7 +913,7 @@ export function UserRoleManagementPage() {
       });
 
       setIsCreateUserPanelOpen(false);
-      setCreateUserForm({ name: '', email: '', password: '', phone: '', roleIds: [] });
+      setCreateUserForm({ name: '', email: '', password: '', phone: '', companyId: '', branchId: '', roleIds: [] });
       refreshUsers();
     } catch (err: unknown) {
       const msg = getErrorMessage(err, 'Failed to create user.');
@@ -1221,6 +1274,9 @@ export function UserRoleManagementPage() {
                           <TableHeadLabel>Email</TableHeadLabel>
                         </TableHead>
                         <TableHead>
+                          <TableHeadLabel>Facility / Branch</TableHeadLabel>
+                        </TableHead>
+                        <TableHead>
                           <TableHeadLabel>Roles</TableHeadLabel>
                         </TableHead>
                         <TableHead>
@@ -1270,6 +1326,17 @@ export function UserRoleManagementPage() {
 
                               <TableCell>
                                 <span className="truncate text-sm text-slate-700">{user.email}</span>
+                              </TableCell>
+
+                              <TableCell>
+                                <div className="flex flex-col gap-0.5">
+                                  <span className="text-xs font-semibold text-slate-800 truncate max-w-[150px]">
+                                    {user.company_name || <span className="text-slate-400">All (Global)</span>}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500 truncate max-w-[140px]">
+                                    {user.branch_name || (user.company_name ? 'All Branches' : '—')}
+                                  </span>
+                                </div>
                               </TableCell>
 
                               <TableCell>
@@ -1583,7 +1650,7 @@ export function UserRoleManagementPage() {
                     disabled={submitting}
                     className="rounded-xl bg-indigo-600 font-semibold hover:bg-indigo-700"
                   >
-                    {submitting ? 'Saving…' : 'Save roles'}
+                    {submitting ? 'Saving…' : 'Save changes'}
                   </Button>
                 )}
               </div>
@@ -1615,6 +1682,55 @@ export function UserRoleManagementPage() {
                         {selectedUser.email_verified_at ? 'Verified' : 'Pending'}
                       </Badge>
                     </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Facility & Working Context Assignment */}
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Assigned Facility & Working Context
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Company</label>
+                    <select
+                      value={userTenantForm.companyId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setUserTenantForm({
+                          companyId: val,
+                          branchId: '',
+                        });
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white py-2 px-3 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="">None (Global / Admin Only)</option>
+                      {(companies ?? []).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Branch</label>
+                    <select
+                      value={userTenantForm.branchId}
+                      onChange={(e) => setUserTenantForm((p) => ({ ...p, branchId: e.target.value }))}
+                      disabled={!userTenantForm.companyId}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white py-2 px-3 text-xs text-slate-800 disabled:bg-slate-100 disabled:text-slate-400 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="">None / All Branches</option>
+                      {(branches ?? [])
+                        .filter((b) => !userTenantForm.companyId || b.company_id === Number(userTenantForm.companyId))
+                        .map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                    </select>
                   </div>
                 </div>
               </div>
@@ -1806,6 +1922,62 @@ export function UserRoleManagementPage() {
                       onChange={(e) => setCreateUserForm((p) => ({ ...p, phone: e.target.value }))}
                       className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
                     />
+                  </div>
+                </div>
+              </div>
+
+              {/* Facility & Working Context Assignment */}
+              <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Assigned Facility & Working Context
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    Regular employees will be strictly locked to their assigned company and branch upon login.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Company</label>
+                    <select
+                      value={createUserForm.companyId}
+                      onChange={(e) => {
+                        const cid = e.target.value;
+                        setCreateUserForm((p) => ({
+                          ...p,
+                          companyId: cid,
+                          branchId: '', // reset branch when company changes
+                        }));
+                      }}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white py-2 px-3 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="">None (Global / Admin Only)</option>
+                      {(companies ?? []).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700">Branch</label>
+                    <select
+                      value={createUserForm.branchId}
+                      onChange={(e) => setCreateUserForm((p) => ({ ...p, branchId: e.target.value }))}
+                      disabled={!createUserForm.companyId}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-white py-2 px-3 text-xs text-slate-800 disabled:bg-slate-100 disabled:text-slate-400 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="">None / All Branches</option>
+                      {(branches ?? [])
+                        .filter((b) => !createUserForm.companyId || b.company_id === Number(createUserForm.companyId))
+                        .map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                    </select>
                   </div>
                 </div>
               </div>

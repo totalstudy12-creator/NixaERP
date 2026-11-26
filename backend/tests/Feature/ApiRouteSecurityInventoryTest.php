@@ -31,6 +31,7 @@ class ApiRouteSecurityInventoryTest extends TestCase
             'api/public/invoices/{token}/verify',
             'api/auth/forgot-password',
             'api/auth/reset-password',
+            'api/biometric/device/register',
         ];
         $apiRoutes = 0;
 
@@ -75,6 +76,8 @@ class ApiRouteSecurityInventoryTest extends TestCase
             'DELETE api/auth/sessions/{id}',
             'POST api/auth/sessions/terminate-others',
             'POST api/auth/change-password',
+            'POST api/auth/switch-context',
+            'POST api/tenant/switch-context',
             'GET api/apps/launcher',
             'GET api/v1/apps/{identifier}/profile',
             'POST api/v1/apps/{identifier}/logout',

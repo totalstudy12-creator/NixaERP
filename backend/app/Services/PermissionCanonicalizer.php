@@ -311,6 +311,31 @@ class PermissionCanonicalizer
             'label'       => 'Manage System Monitoring',
             'description' => 'Acknowledge or resolve application errors and manage telemetry retention',
         ],
+        'system.scheduled_jobs.view' => [
+            'group'       => 'Scheduled Jobs',
+            'label'       => 'View Scheduled Jobs',
+            'description' => 'Inspect Laravel scheduler tasks, cron heartbeat, and queued background processes',
+        ],
+        'system.scheduled_jobs.manage' => [
+            'group'       => 'Scheduled Jobs',
+            'label'       => 'Manage Scheduled Tasks',
+            'description' => 'Enable or disable scheduled task triggers and configure automation settings',
+        ],
+        'system.scheduled_jobs.execute' => [
+            'group'       => 'Scheduled Jobs',
+            'label'       => 'Execute Scheduled Jobs',
+            'description' => 'Manually execute approved scheduled commands and background maintenance tasks',
+        ],
+        'system.scheduled_jobs.retry' => [
+            'group'       => 'Scheduled Jobs',
+            'label'       => 'Retry Queue Jobs',
+            'description' => 'Retry, delete, or flush failed queue jobs in background workers',
+        ],
+        'system.scheduled_jobs.history' => [
+            'group'       => 'Scheduled Jobs',
+            'label'       => 'View Job Execution History',
+            'description' => 'Inspect execution logs, duration, status, and telemetry of scheduled jobs',
+        ],
 
         // ==========================================
         // 2a. BACKUP & DISASTER RECOVERY
@@ -1045,6 +1070,50 @@ class PermissionCanonicalizer
         ],
 
         // ==========================================
+        // 10B. BIOMETRIC DEVICES & HARDWARE
+        // ==========================================
+        'biometric.devices.view' => [
+            'group'       => 'Biometric Devices',
+            'label'       => 'View Biometric Devices',
+            'description' => 'Inspect ESP32 biometric devices, hardware telemetry, and online status',
+        ],
+        'biometric.devices.manage' => [
+            'group'       => 'Biometric Devices',
+            'label'       => 'Manage Biometric Devices',
+            'description' => 'Register, edit, restart, and manage remote commands on biometric devices',
+        ],
+        'biometric.devices.network.manage' => [
+            'group'       => 'Biometric Devices',
+            'label'       => 'Manage Device Wi-Fi Network',
+            'description' => 'Remotely configure Wi-Fi SSID and security credentials on ESP32 devices',
+        ],
+        'biometric.devices.firmware.update' => [
+            'group'       => 'Biometric Devices',
+            'label'       => 'Update Device OTA Firmware',
+            'description' => 'Upload binary releases and dispatch remote over-the-air firmware updates',
+        ],
+        'biometric.fingerprints.view' => [
+            'group'       => 'Biometric Devices',
+            'label'       => 'View Fingerprint Registrations',
+            'description' => 'Inspect employee sensor slot assignments and biometric enrollment statuses',
+        ],
+        'biometric.fingerprints.enroll' => [
+            'group'       => 'Biometric Devices',
+            'label'       => 'Enroll Employee Fingerprints',
+            'description' => 'Dispatch live physical sensor enrollment commands for employees',
+        ],
+        'biometric.fingerprints.delete' => [
+            'group'       => 'Biometric Devices',
+            'label'       => 'Delete Employee Fingerprints',
+            'description' => 'Remotely purge stored fingerprint templates from biometric sensor hardware',
+        ],
+        'biometric.devices.audit.view' => [
+            'group'       => 'Biometric Devices',
+            'label'       => 'View Device Command Audit',
+            'description' => 'Inspect remote command execution history, acknowledgements, and failure logs',
+        ],
+
+        // ==========================================
         // DELIVERY & LOGISTICS MANAGEMENT
         // ==========================================
         'delivery.orders.view' => [
@@ -1197,6 +1266,40 @@ class PermissionCanonicalizer
             'label'       => 'Export Delivery Reports',
             'description' => 'Export logistics and delivery reports to CSV / Excel',
         ],
+
+        // ==========================================
+        // MULTI-TENANT & SCOPE ACCESS CONTROL
+        // ==========================================
+        'tenant.context.view' => [
+            'group'       => 'Multi-Tenant',
+            'label'       => 'View Tenant Context',
+            'description' => 'Inspect active company and branch tenant boundaries',
+        ],
+        'tenant.context.switch' => [
+            'group'       => 'Multi-Tenant',
+            'label'       => 'Switch Tenant Context',
+            'description' => 'Switch active company or branch working context within authorized scope',
+        ],
+        'tenant.context.global' => [
+            'group'       => 'Multi-Tenant',
+            'label'       => 'Global Multi-Tenant Access',
+            'description' => 'Unrestricted cross-company and cross-branch administrative access',
+        ],
+        'tenant.company.view' => [
+            'group'       => 'Multi-Tenant',
+            'label'       => 'View Company Context',
+            'description' => 'Access and view company-wide tenant information',
+        ],
+        'tenant.branch.view' => [
+            'group'       => 'Multi-Tenant',
+            'label'       => 'View Branch Context',
+            'description' => 'Access and view branch-level tenant information',
+        ],
+        'tenant.context.company' => [
+            'group'       => 'Multi-Tenant',
+            'label'       => 'Company Scope (All Branches)',
+            'description' => 'Operate across all branches within assigned company',
+        ],
     ];
 
     /**
@@ -1294,6 +1397,23 @@ class PermissionCanonicalizer
         'audit.export'                  => 'system.audit.export',
         'system.monitoring.manage'      => 'system.monitoring.manage',
         'monitoring.manage'             => 'system.monitoring.manage',
+
+        // --- Scheduled Jobs & Queue Workers ---
+        'system.scheduled_jobs.view'    => 'system.scheduled_jobs.view',
+        'scheduled_jobs.view'           => 'system.scheduled_jobs.view',
+        'view scheduled jobs'           => 'system.scheduled_jobs.view',
+        'system.scheduled_jobs.manage'  => 'system.scheduled_jobs.manage',
+        'scheduled_jobs.manage'         => 'system.scheduled_jobs.manage',
+        'manage scheduled jobs'         => 'system.scheduled_jobs.manage',
+        'system.scheduled_jobs.execute' => 'system.scheduled_jobs.execute',
+        'scheduled_jobs.execute'        => 'system.scheduled_jobs.execute',
+        'execute scheduled jobs'        => 'system.scheduled_jobs.execute',
+        'system.scheduled_jobs.retry'   => 'system.scheduled_jobs.retry',
+        'queue.retry'                   => 'system.scheduled_jobs.retry',
+        'retry queue jobs'              => 'system.scheduled_jobs.retry',
+        'system.scheduled_jobs.history' => 'system.scheduled_jobs.history',
+        'scheduled_jobs.history'        => 'system.scheduled_jobs.history',
+        'view job history'              => 'system.scheduled_jobs.history',
 
         // --- Backup & Disaster Recovery ---
         'backup.view'                   => 'system.backups.view',
@@ -1435,6 +1555,20 @@ class PermissionCanonicalizer
         'delete employees'              => 'employees.delete',
         'export employees'              => 'employees.export',
 
+        // --- Biometric Hardware & Device Management Aliases ---
+        'view biometric devices'            => 'biometric.devices.view',
+        'manage biometric devices'          => 'biometric.devices.manage',
+        'register biometric device'         => 'biometric.devices.manage',
+        'update biometric device'           => 'biometric.devices.manage',
+        'delete biometric device'           => 'biometric.devices.manage',
+        'sync biometric device'             => 'biometric.devices.manage',
+        'restart biometric device'          => 'biometric.devices.manage',
+        'update biometric device settings'  => 'biometric.devices.manage',
+        'start device enrollment'           => 'biometric.fingerprints.enroll',
+        'view biometric scans'              => 'biometric.devices.view',
+        'view biometric offline pending'    => 'biometric.devices.view',
+        'view unknown fingers'              => 'biometric.devices.view',
+
         // --- AI & Marketing ---
         'view ai assistant insights'    => 'ai.assistant.view',
         'chat with ai'                  => 'ai.assistant.view',
@@ -1464,6 +1598,14 @@ class PermissionCanonicalizer
         'approve cash discrepancies'    => 'finance.cash_drawer.approve',
         'view cash drawer reports'      => 'finance.cash_drawer.report',
         'manage cash drawers'           => 'finance.cash_drawer.manage',
+
+        // --- Multi-Tenant Access ---
+        'view tenant context'           => 'tenant.context.view',
+        'switch tenant context'         => 'tenant.context.switch',
+        'global tenant access'          => 'tenant.context.global',
+        'view tenant company'           => 'tenant.company.view',
+        'view tenant branch'            => 'tenant.branch.view',
+        'company scope'                 => 'tenant.context.company',
     ];
 
     /**
