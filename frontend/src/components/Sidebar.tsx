@@ -35,6 +35,7 @@ import {
   FiTarget,
   FiMail,
   FiFilePlus,
+  FiLifeBuoy,
   FiAward,
   FiRotateCcw,
   FiRepeat,
@@ -95,6 +96,7 @@ const rawMenuSections: MenuSection[] = [
       { icon: FiTrendingUp, label: 'Opportunities', path: '/opportunities', permissions: ['customers.view', 'view customers'] },
       { icon: FiMail, label: 'Campaigns', path: '/campaigns', permissions: ['marketing.view', 'view marketing posts'] },
       { icon: FiFilePlus, label: 'Quotations', path: '/quotations', permissions: ['quotations.view', 'view sales quotations'] },
+      { icon: FiLifeBuoy, label: 'Support Tickets', path: '/crm/support-tickets', permissions: ['support_tickets.view', 'view tickets', 'view support tickets'] },
     ],
   },
   {
@@ -168,13 +170,14 @@ const rawMenuSections: MenuSection[] = [
     title: 'Projects & Support',
     items: [
       { icon: FiCheckSquare, label: 'Project Boards', path: '/project-boards', permissions: ['operations.view', 'view settings'] },
-      { icon: FiMessageCircle, label: 'Support Tickets', path: '/tickets', permissions: ['operations.view', 'view settings'] },
+      { icon: FiLifeBuoy, label: 'Support Tickets', path: '/crm/support-tickets', permissions: ['support_tickets.view', 'view tickets', 'view support tickets', 'operations.view'] },
       { icon: FiHelpCircle, label: 'Knowledge Base', path: '/knowledge-base' },
     ],
   },
   {
     title: 'Extensions & AI',
     items: [
+      { icon: FiTrendingUp, label: 'Demand Intelligence', path: '/analytics/demand-intelligence', permissions: ['demand_intelligence.view', 'dashboard.view', 'view dashboard'], badge: 'AI' },
       { icon: FiBookOpen, label: 'Marketing', path: '/marketing', permissions: ['marketing.view', 'view marketing dashboard'] },
       { icon: FiCpu, label: 'Automation', path: '/automation', permissions: ['settings.view', 'view settings'] },
       { icon: FiShield, label: 'Security', path: '/security', permissions: ['security.view', 'view security'] },

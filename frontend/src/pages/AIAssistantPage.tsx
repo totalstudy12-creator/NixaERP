@@ -22,17 +22,12 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../api';
 import { useNotification } from '../components/NotificationContext';
-import {
-  speakWithAiAudio,
-  stopSpeech,
-  primeSpeechEngine,
-} from '../utils/audioSpeech';
 
 /* =========================================================================
    TYPES
    ========================================================================= */
 
-export type GeminiVoice = 'Zephyr' | 'Kore' | 'Puck' | 'Charon' | 'Fenrir';
+export type GeminiVoice = 'Aoede' | 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 export type LanguageMode = 'hinglish' | 'hindi' | 'english';
 export type AssistantTab = 'chat' | 'live_call';
 
@@ -45,7 +40,6 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
-  agentRole?: string;
   failed?: boolean;
 }
 
@@ -77,7 +71,7 @@ interface LiveTokenResponse {
    ========================================================================= */
 
 const VOICE_OPTIONS: Array<{ id: GeminiVoice; name: string; desc: string; tag: string }> = [
-  { id: 'Zephyr', name: 'Zephyr', desc: 'Crisp, articulate executive tone', tag: 'Recommended' },
+  { id: 'Aoede',  name: 'Aoede', desc: 'Warm, articulate natural voice', tag: 'Recommended' },
   { id: 'Kore',   name: 'Kore (Aanya)', desc: 'Warm, expressive Indian female', tag: 'Lively' },
   { id: 'Puck',   name: 'Puck', desc: 'Bright, energetic conversationalist', tag: 'Energetic' },
   { id: 'Charon', name: 'Charon', desc: 'Calm, authoritative enterprise tone', tag: 'Calm' },
@@ -85,7 +79,7 @@ const VOICE_OPTIONS: Array<{ id: GeminiVoice; name: string; desc: string; tag: s
 ];
 
 // Real Gemini Live model (backend can override via token response)
-const DEFAULT_MODEL = 'gemini-2.0-flash-live-001';
+const DEFAULT_MODEL = 'models/gemini-3.8-live';
 
 const INPUT_SAMPLE_RATE = 16000;
 const OUTPUT_SAMPLE_RATE = 24000;
@@ -109,17 +103,18 @@ const LANG_CODE: Record<LanguageMode, string> = {
 
 const SYSTEM_INSTRUCTION: Record<LanguageMode, string> = {
   hinglish:
-    'You are Anya, the intelligent ERP companion for RaptorERP / NixaERP operations. ' +
-    'Reply naturally in conversational Hinglish (Hindi + English blend). Speak naturally, friendly, and concisely. ' +
-    'Help with sales, inventory, low stock, customer orders, pending deliveries, receivables, and profit facts. ' +
-    'Never use raw markdown formatting, code blocks, or asterisks during spoken dialogue.',
+    'You are a real-time voice conversation AI for people using RaptorERP / NixaERP. ' +
+    'Reply naturally in conversational Hinglish (Hindi + English blend), warmly and concisely. ' +
+    'You do not have access to live ERP records and cannot change records; be clear when asked for current business data or actions. ' +
+    'Never use markdown, code blocks, or asterisks in spoken dialogue.',
   hindi:
-    'आप RaptorERP के एआई वॉइस और डेटा सहायक हैं। स्वाभाविक हिंदी में स्पष्ट और छोटे जवाब दें। ' +
-    'बिक्री, स्टॉक, डिलीवरी, और बकाया हिसाब की सही जानकारी दें। बोलचाल में मार्कडाउन या बुलेट पॉइंट्स का इस्तेमाल न करें।',
+    'आप RaptorERP उपयोगकर्ताओं के लिए रियल-टाइम वॉइस बातचीत करने वाला AI हैं। स्वाभाविक और संक्षिप्त हिंदी में जवाब दें। ' +
+    'आपके पास लाइव ERP रिकॉर्ड देखने या बदलने की सुविधा नहीं है; वर्तमान व्यावसायिक डेटा या कार्रवाई पूछे जाने पर यह स्पष्ट बताएं। ' +
+    'बोलचाल में मार्कडाउन या बुलेट पॉइंट्स का इस्तेमाल न करें।',
   english:
-    'You are the intelligent ERP operations assistant for RaptorERP. ' +
-    'Reply in natural, crisp, conversational English. Help with sales summaries, inventory health, deliveries, ' +
-    'receivables, and profit figures. Keep spoken replies short, direct, and under 2 sentences without markdown.',
+    'You are a real-time voice conversation AI for people using RaptorERP. ' +
+    'Speak naturally and concisely. You cannot access live ERP records or change them; say so clearly when asked for current business data or actions. ' +
+    'Keep spoken replies short and direct, without markdown.',
 };
 
 const QUICK_PROMPTS = [
@@ -142,9 +137,11 @@ class PCM16Capture extends AudioWorkletProcessor {
     this.targetRate = opts.targetRate || 16000;
     this.ratio = sampleRate / this.targetRate;
     this.buf = [];
+    this.outQueue = [];
+    this.chunkSize = 1600; // 100ms at 16kHz
     this.stopped = false;
     this.port.onmessage = (e) => {
-      if (e.data === 'flush') this.buf.length = 0;
+      if (e.data === 'flush') { this.buf.length = 0; this.outQueue.length = 0; }
       else if (e.data === 'stop') this.stopped = true;
     };
   }
@@ -153,10 +150,9 @@ class PCM16Capture extends AudioWorkletProcessor {
     const ch = inputs[0] && inputs[0][0];
     if (!ch) return true;
     for (let i = 0; i < ch.length; i++) this.buf.push(ch[i]);
-    const outLen = Math.floor((this.buf.length - 1) / this.ratio);
-    if (outLen <= 0) return true;
-    const out = new Int16Array(outLen);
-    for (let i = 0; i < outLen; i++) {
+    const available = Math.floor((this.buf.length - 1) / this.ratio);
+    if (available <= 0) return true;
+    for (let i = 0; i < available; i++) {
       const pos = i * this.ratio;
       const idx = Math.floor(pos);
       const frac = pos - idx;
@@ -164,10 +160,13 @@ class PCM16Capture extends AudioWorkletProcessor {
       const b = this.buf[idx + 1] !== undefined ? this.buf[idx + 1] : a;
       let s = a * (1 - frac) + b * frac;
       if (s > 1) s = 1; else if (s < -1) s = -1;
-      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      this.outQueue.push(s < 0 ? s * 0x8000 : s * 0x7fff);
     }
-    this.buf.splice(0, Math.floor(outLen * this.ratio));
-    this.port.postMessage(out.buffer, [out.buffer]);
+    this.buf.splice(0, Math.floor(available * this.ratio));
+    while (this.outQueue.length >= this.chunkSize) {
+      const chunk = new Int16Array(this.outQueue.splice(0, this.chunkSize));
+      this.port.postMessage(chunk.buffer, [chunk.buffer]);
+    }
     return true;
   }
 }
@@ -285,6 +284,7 @@ class AudioEngine {
       const silent = this.inCtx.createGain();
       silent.gain.value = 0;
       this.captureNode.connect(silent).connect(this.inCtx.destination);
+      if (this.inCtx.state === 'suspended') await this.inCtx.resume();
     } catch (err) {
       await this.stop().catch(() => {});
       throw err;
@@ -364,6 +364,7 @@ interface LiveMessage {
 interface LiveClientOptions {
   token: string;
   authType?: 'ephemeral' | 'key';
+  wsUrl?: string;
   model?: string;
   voice: GeminiVoice;
   language: LanguageMode;
@@ -381,20 +382,15 @@ interface LiveClientOptions {
 class GeminiLiveClient {
   private ws: WebSocket | null = null;
   private opts: LiveClientOptions;
-  private setupSent = false;
+  private isReady = false;
 
   constructor(opts: LiveClientOptions) {
     this.opts = opts;
   }
 
   connect(): void {
-    const { token, authType } = this.opts;
-    const isEphemeral = authType !== 'key' && (token.startsWith('auth_tokens/') || authType === 'ephemeral');
-    const endpoint = isEphemeral
-      ? 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained'
-      : 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
-    const paramName = isEphemeral ? 'access_token' : 'key';
-    const url = `${endpoint}?${paramName}=${encodeURIComponent(token)}`;
+    const { token, wsUrl } = this.opts;
+    const url = wsUrl || `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(token)}`;
 
     try {
       const ws = new WebSocket(url);
@@ -423,14 +419,15 @@ class GeminiLiveClient {
 
   private sendSetup(model: string): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    const cleanModel = model.replace(/^models\//, '');
+    const cleanModel = model.startsWith('models/') ? model : `models/${model}`;
+    const voiceName = this.opts.voice === 'Zephyr' ? 'Aoede' : this.opts.voice;
     const setup = {
       setup: {
-        model: `models/${cleanModel}`,
+        model: cleanModel,
         generationConfig: {
           responseModalities: ['AUDIO'],
           speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: this.opts.voice } },
+            voiceConfig: { prebuiltVoiceConfig: { voiceName } },
             languageCode: LANG_CODE[this.opts.language],
           },
         },
@@ -440,7 +437,6 @@ class GeminiLiveClient {
       },
     };
     this.ws.send(JSON.stringify(setup));
-    this.setupSent = true;
   }
 
   private async handleMessage(data: string | ArrayBuffer | Blob): Promise<void> {
@@ -452,7 +448,11 @@ class GeminiLiveClient {
     let msg: LiveMessage;
     try { msg = JSON.parse(text); } catch { return; }
 
-    if (msg.setupComplete) { this.opts.onSetupComplete?.(); return; }
+    if (msg.setupComplete) {
+      this.isReady = true;
+      this.opts.onSetupComplete?.();
+      return;
+    }
     if (msg.goAway) {
       this.opts.onError?.(`Server closing session (${msg.goAway.timeLeft ?? 'soon'})`);
       return;
@@ -480,7 +480,7 @@ class GeminiLiveClient {
   }
 
   sendAudioChunk(base64Pcm: string): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.setupSent) return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || !this.isReady) return;
     this.ws.send(JSON.stringify({
       realtimeInput: {
         mediaChunks: [{ mimeType: `audio/pcm;rate=${INPUT_SAMPLE_RATE}`, data: base64Pcm }],
@@ -488,15 +488,10 @@ class GeminiLiveClient {
     }));
   }
 
-  sendText(text: string): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    this.ws.send(JSON.stringify({ realtimeInput: { text } }));
-  }
-
   close(): void {
     try { this.ws?.close(1000, 'client ended'); } catch { /* noop */ }
     this.ws = null;
-    this.setupSent = false;
+    this.isReady = false;
   }
 }
 
@@ -544,7 +539,6 @@ function sanitizeChatHistory(raw: unknown): ChatMessage[] {
       role: m.role,
       content: String(m.content).slice(0, 20000),
       timestamp: String(m.timestamp ?? nowTime()),
-      agentRole: typeof m.agentRole === 'string' ? m.agentRole : undefined,
     }))
     .slice(-MAX_CHAT_MESSAGES);
 }
@@ -557,7 +551,7 @@ function sanitizeSessions(raw: unknown): CallSessionRecord[] {
       id: String(s.id ?? `s-${Math.random().toString(36).slice(2)}`),
       startedAt: String(s.startedAt ?? ''),
       durationSeconds: Math.max(0, Number(s.durationSeconds) || 0),
-      voice: (['Zephyr','Kore','Puck','Charon','Fenrir'].includes(s.voice) ? s.voice : 'Zephyr') as GeminiVoice,
+      voice: (['Aoede','Kore','Puck','Charon','Fenrir','Zephyr'].includes(s.voice) ? (s.voice === 'Zephyr' ? 'Aoede' : s.voice) : 'Aoede') as GeminiVoice,
       language: (['hinglish','hindi','english'].includes(s.language) ? s.language : 'hinglish') as LanguageMode,
       turns: s.turns
         .filter((t: any) => t && typeof t.text === 'string')
@@ -684,18 +678,20 @@ function ModalShell({ onClose, children }: { onClose: () => void; children: Reac
 export function AIAssistantPage() {
   const { showError, showSuccess } = useNotification();
 
-  const [activeTab, setActiveTab] = useState<AssistantTab>('chat');
+  const [activeTab, setActiveTab] = useState<AssistantTab>('live_call');
 
   // Settings
   const [selectedVoice, setSelectedVoice] = useState<GeminiVoice>(() => {
-    try { return (localStorage.getItem(STORAGE_KEYS.selectedVoice) as GeminiVoice) || 'Zephyr'; }
-    catch { return 'Zephyr'; }
+    try {
+      const stored = localStorage.getItem(STORAGE_KEYS.selectedVoice) as GeminiVoice;
+      return (stored === 'Zephyr' ? 'Aoede' : stored) || 'Aoede';
+    }
+    catch { return 'Aoede'; }
   });
   const [languageMode, setLanguageMode] = useState<LanguageMode>(() => {
     try { return (localStorage.getItem(STORAGE_KEYS.languageMode) as LanguageMode) || 'hinglish'; }
     catch { return 'hinglish'; }
   });
-  const [agentRole, setAgentRole] = useState('general_operations');
   const [echoIsolationMode, setEchoIsolationMode] = useState<boolean>(() => {
     try { return localStorage.getItem(STORAGE_KEYS.echoIsolation) !== 'false'; } catch { return true; }
   });
@@ -712,14 +708,10 @@ export function AIAssistantPage() {
   });
   const [inputText, setInputText] = useState('');
   const [isChatSending, setIsChatSending] = useState(false);
-  const [isDictating, setIsDictating] = useState(false);
-  const [currentlySpeakingId, setCurrentlySpeakingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  const recognitionRef = useRef<any>(null);
-  const dictationBaseRef = useRef<string>('');
   const chatMessagesRef = useRef<ChatMessage[]>(chatMessages);
   const isChatSendingRef = useRef(false);
   const sendIdRef = useRef(0);
@@ -770,7 +762,7 @@ export function AIAssistantPage() {
   const turnStartRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wakeLockRef = useRef<any>(null);
-  const tokenCacheRef = useRef<{ token: string; authType: string; model: string } | null>(null);
+  const tokenCacheRef = useRef<{ token: string; authType: string; wsUrl?: string; model: string } | null>(null);
 
   callStateRef.current = callState;
   isMicMutedRef.current = isMicMuted;
@@ -801,11 +793,9 @@ export function AIAssistantPage() {
     return () => {
       mountedRef.current = false;
       window.removeEventListener('beforeunload', onBeforeUnload);
-      stopSpeech();
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       if (callTimerRef.current) { clearInterval(callTimerRef.current); callTimerRef.current = null; }
       if (reconnectTimerRef.current) { clearTimeout(reconnectTimerRef.current); reconnectTimerRef.current = null; }
-      try { recognitionRef.current?.abort?.(); } catch { /* noop */ }
       try { wakeLockRef.current?.release?.(); } catch { /* noop */ }
       // Save active session before tearing down
       if (callStateRef.current !== 'idle') saveSessionRef.current();
@@ -983,6 +973,7 @@ export function AIAssistantPage() {
     const cached = {
       token,
       authType: tokenRes?.auth_type || 'key',
+      wsUrl: tokenRes?.ws_url || tokenRes?.direct_ws_url,
       model: tokenRes?.model || DEFAULT_MODEL,
     };
     tokenCacheRef.current = cached;
@@ -995,11 +986,9 @@ export function AIAssistantPage() {
 
   const startLiveCall = useCallback(async () => {
     if (callStateRef.current !== 'idle') return;
-    primeSpeechEngine();
-
     try {
       updateCallState('connecting');
-      const { token, authType, model } = await fetchLiveToken();
+      const { token, authType, model, wsUrl } = await fetchLiveToken();
 
       // Reset state
       sessionStartRef.current = Date.now();
@@ -1025,6 +1014,7 @@ export function AIAssistantPage() {
       const client = new GeminiLiveClient({
         token,
         authType: authType as any,
+        wsUrl,
         model,
         voice: selectedVoiceRef.current,
         language: languageModeRef.current,
@@ -1033,7 +1023,6 @@ export function AIAssistantPage() {
 
         onSetupComplete: () => {
           updateCallState('listening');
-          client.sendText('Hello! Greet me briefly in one natural sentence and tell me you are ready to help with RaptorERP.');
         },
 
         onAudioChunk: (b64) => {
@@ -1157,6 +1146,7 @@ export function AIAssistantPage() {
       const delay = Math.min(2000 * 2 ** (next - 1), 8000);
       showError('Reconnecting…', `Attempt ${next}/3 — ${truncateError(reason)}`);
       reconnectTimerRef.current = setTimeout(() => {
+        tokenCacheRef.current = null;
         clientRef.current?.close();
         clientRef.current = null;
         engineRef.current?.stop().catch(() => {});
@@ -1196,7 +1186,6 @@ export function AIAssistantPage() {
     isChatSendingRef.current = true;
     setIsChatSending(true);
     setLastFailedQuery(null);
-    primeSpeechEngine();
     setInputText('');
 
     const userMsg: ChatMessage = {
@@ -1211,7 +1200,7 @@ export function AIAssistantPage() {
       const history = chatMessagesRef.current.slice(-8).map((m) => ({ role: m.role, text: m.content }));
 
       const response = await apiClient
-        .request<any>('POST', '/ai/assistant/chat', { message: query, agent: agentRole, history })
+        .request<any>('POST', '/ai/assistant/chat', { message: query, history })
         .catch(() => apiClient.request<any>('POST', '/gemini/chat', { message: query, history }));
 
       if (sendId !== sendIdRef.current || !mountedRef.current) return;
@@ -1228,7 +1217,6 @@ export function AIAssistantPage() {
         role: 'assistant',
         content: String(replyText).trim(),
         timestamp: nowTime(),
-        agentRole,
       };
       setChatMessages((prev) => [...prev, assistantMsg]);
     } catch (err: any) {
@@ -1251,73 +1239,11 @@ export function AIAssistantPage() {
         if (mountedRef.current) setIsChatSending(false);
       }
     }
-  }, [inputText, agentRole]);
+  }, [inputText]);
 
   const retryLast = () => {
     if (lastFailedQuery) handleSendChat(lastFailedQuery);
   };
-
-  /* ---------- Dictation (fixed) ---------- */
-
-  const toggleDictation = useCallback(() => {
-    if (isDictating) {
-      try { recognitionRef.current?.stop(); } catch { /* noop */ }
-      setIsDictating(false);
-      return;
-    }
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      showError('Speech Recognition', 'Speech recognition is not supported in this browser.');
-      return;
-    }
-    try {
-      const rec = new SR();
-      rec.continuous = false;
-      rec.interimResults = true;
-      rec.lang = languageMode === 'english' ? 'en-US' : 'hi-IN';
-
-      dictationBaseRef.current = inputText;
-
-      rec.onstart = () => setIsDictating(true);
-      rec.onresult = (event: any) => {
-        let full = '';
-        for (let i = 0; i < event.results.length; i++) {
-          full += event.results[i][0]?.transcript || '';
-        }
-        const base = dictationBaseRef.current;
-        setInputText(base ? `${base} ${full}`.trim() : full);
-      };
-      rec.onerror = () => setIsDictating(false);
-      rec.onend = () => setIsDictating(false);
-
-      recognitionRef.current = rec;
-      rec.start();
-    } catch (e: any) {
-      showError('Microphone', truncateError(e?.message || 'Could not start speech recognition.'));
-      setIsDictating(false);
-    }
-  }, [isDictating, inputText, languageMode, showError]);
-
-  /* ---------- TTS ---------- */
-
-  const handlePlayAudio = useCallback((msg: ChatMessage) => {
-    if (currentlySpeakingId === msg.id) {
-      stopSpeech();
-      setCurrentlySpeakingId(null);
-      return;
-    }
-    stopSpeech();
-    primeSpeechEngine();
-    setCurrentlySpeakingId(msg.id);
-    speakWithAiAudio(msg.content, {
-      voiceName: selectedVoice,
-      lang: LANG_CODE[languageMode],
-      voiceProvider: 'auto',
-      onStart: () => setCurrentlySpeakingId(msg.id),
-      onEnd: () => setCurrentlySpeakingId(null),
-      onError: () => setCurrentlySpeakingId(null),
-    });
-  }, [currentlySpeakingId, selectedVoice, languageMode]);
 
   const handleCopyText = useCallback(async (id: string, text: string) => {
     try {
@@ -1342,7 +1268,6 @@ export function AIAssistantPage() {
   }, [showError]);
 
   const clearChatHistory = () => {
-    stopSpeech();
     setChatMessages([]);
     chatMessagesRef.current = [];
     setLastFailedQuery(null);
@@ -1406,7 +1331,7 @@ export function AIAssistantPage() {
       case 'listening': return 'Listening';
       case 'user_speaking': return 'You are speaking';
       case 'thinking': return 'Thinking…';
-      case 'gemini_speaking': return 'Anya speaking';
+      case 'gemini_speaking': return 'Voice AI speaking';
       case 'interrupted': return 'Interrupted';
       case 'reconnecting': return `Reconnecting (${reconnectAttempt}/3)…`;
       case 'muted': return 'Mic muted';
@@ -1430,14 +1355,14 @@ export function AIAssistantPage() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-sm font-extrabold tracking-wide text-slate-900">AI OPERATIONS ASSISTANT</span>
+              <span className="text-sm font-extrabold tracking-wide text-slate-900">REAL-TIME VOICE AI</span>
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200/70 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Live ERP Sync
+                Live Audio
               </span>
             </div>
             <p className="text-[11px] font-medium text-slate-500">
-              Interactive ERP Business Intelligence · Gemini Flash & Full-Duplex Voice
+              Two-way voice conversation · Speak naturally and interrupt anytime
             </p>
           </div>
         </div>
@@ -1449,7 +1374,7 @@ export function AIAssistantPage() {
             aria-pressed={activeTab === 'chat'}
           >
             <MessageSquare className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Chat & Insights</span>
+            <span className="hidden sm:inline">Text Chat</span>
             <span className="sm:hidden">Chat</span>
           </button>
           <button
@@ -1458,8 +1383,8 @@ export function AIAssistantPage() {
             aria-pressed={activeTab === 'live_call'}
           >
             <Radio className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Live Voice Call</span>
-            <span className="sm:hidden">Call</span>
+            <span className="hidden sm:inline">Voice AI</span>
+            <span className="sm:hidden">Voice</span>
             {isCallActive && <span className="h-2 w-2 rounded-full bg-emerald-500 animate-ping" />}
           </button>
         </div>
@@ -1540,10 +1465,9 @@ export function AIAssistantPage() {
                 <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-indigo-50 border border-indigo-100 shadow-sm">
                   <Bot className="h-8 w-8 text-indigo-600" />
                 </div>
-                <h2 className="text-xl font-black text-slate-900">How can I help with your ERP operations today?</h2>
+                <h2 className="text-xl font-black text-slate-900">What would you like to ask?</h2>
                 <p className="mt-2 max-w-md text-xs sm:text-sm text-slate-500 leading-relaxed">
-                  Ask me in natural <strong>Hindi</strong>, <strong>Hinglish</strong>, or <strong>English</strong>.
-                  I am connected directly to your live sales invoices, stock godowns, customer dues, and delivery trips.
+                  For a hands-free, real-time conversation, choose <strong>Voice AI</strong>. Text chat stays separate.
                 </p>
                 <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-3 w-full max-w-lg text-left">
                   {QUICK_PROMPTS.slice(0, 4).map((p, idx) => (
@@ -1575,20 +1499,6 @@ export function AIAssistantPage() {
                           <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2 text-[11px] text-slate-400">
                             <span className="font-mono text-[10px] text-slate-400">{msg.timestamp}</span>
                             <div className="flex items-center gap-1.5 opacity-90 group-hover:opacity-100 transition">
-                              {!msg.failed && (
-                                <button
-                                  onClick={() => handlePlayAudio(msg)}
-                                  className={`flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold transition ${currentlySpeakingId === msg.id ? 'bg-indigo-50 text-indigo-600 border border-indigo-200' : 'hover:bg-slate-100 text-slate-600'}`}
-                                  title={currentlySpeakingId === msg.id ? 'Stop Playing' : 'Listen'}
-                                  aria-label={currentlySpeakingId === msg.id ? 'Stop audio playback' : 'Listen to this message'}
-                                >
-                                  {currentlySpeakingId === msg.id ? (
-                                    <><Square className="h-3 w-3 fill-indigo-600" /><span>Stop</span></>
-                                  ) : (
-                                    <><Volume2 className="h-3 w-3" /><span>Listen</span></>
-                                  )}
-                                </button>
-                              )}
                               <button
                                 onClick={() => handleCopyText(msg.id, msg.content)}
                                 className="flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-slate-100 text-slate-600 transition"
@@ -1620,7 +1530,7 @@ export function AIAssistantPage() {
                   </div>
                   <div className="flex items-center gap-2 rounded-2xl rounded-tl-none border border-slate-200/90 bg-white px-4 py-3 shadow-xs">
                     <Sparkles className="h-4 w-4 text-indigo-600 animate-spin" />
-                    <span className="text-xs font-semibold text-slate-500">Querying live ERP records…</span>
+                    <span className="text-xs font-semibold text-slate-500">Thinking…</span>
                   </div>
                 </div>
               </div>
@@ -1642,18 +1552,7 @@ export function AIAssistantPage() {
             <div className="mx-auto max-w-4xl space-y-2">
               <div className="flex items-center justify-between text-xs px-1 flex-wrap gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Agent:</span>
-                  <select
-                    value={agentRole}
-                    onChange={(e) => setAgentRole(e.target.value)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500"
-                    aria-label="Select agent persona"
-                  >
-                    <option value="general_operations">General ERP Intelligence (Anya)</option>
-                    <option value="inventory_auditor">WMS Inventory & Cycle Auditor</option>
-                    <option value="reorder_specialist">Purchasing & Restock Specialist</option>
-                    <option value="dispatch_coordinator">Logistics & Route Coordinator</option>
-                  </select>
+                  <span className="text-[11px] font-medium text-slate-500">Text chat is separate from the live voice conversation.</span>
                 </div>
                 <div className="flex items-center gap-3">
                   {chatMessages.length > 0 && (
@@ -1692,21 +1591,9 @@ export function AIAssistantPage() {
                       }
                     }}
                     placeholder="Ask about today's sales, low stock, customer orders, pending deliveries..."
-                    className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 pr-12 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs outline-none transition focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100"
+                    className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 placeholder:text-slate-400 shadow-xs outline-none transition focus:border-indigo-600 focus:ring-2 focus:ring-indigo-100"
                     aria-label="Chat message input"
                   />
-                  <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={toggleDictation}
-                      className={`grid h-8 w-8 place-items-center rounded-xl transition ${isDictating ? 'bg-rose-500 text-white animate-pulse shadow-xs' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'}`}
-                      title={isDictating ? 'Stop Recording' : 'Voice Dictation'}
-                      aria-label={isDictating ? 'Stop voice dictation' : 'Start voice dictation'}
-                      aria-pressed={isDictating}
-                    >
-                      <Mic className="h-4 w-4" />
-                    </button>
-                  </div>
                 </div>
                 <button
                   type="button"
@@ -1811,7 +1698,7 @@ export function AIAssistantPage() {
               <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-sm text-center" aria-live="polite">
                 <div className="mb-2 flex items-center justify-center gap-2">
                   <span className={`text-[11px] font-bold uppercase tracking-wider ${currentTurn.speaker === 'gemini' ? 'text-indigo-600' : 'text-emerald-600'}`}>
-                    {currentTurn.speaker === 'gemini' ? `Gemini Live (${selectedVoice})` : 'You'}
+                    {currentTurn.speaker === 'gemini' ? `Voice AI (${selectedVoice})` : 'You'}
                   </span>
                   <span className="h-1 w-1 rounded-full bg-slate-300" />
                   <span className="font-mono text-[10px] text-slate-400">Live Transcript</span>
@@ -1822,7 +1709,7 @@ export function AIAssistantPage() {
               <div className="rounded-2xl border border-slate-200/80 bg-white/70 p-5 text-center text-xs sm:text-sm text-slate-500 shadow-xs">
                 {isCallActive
                   ? 'Speak naturally — Gemini listens in real time. Talk over it anytime to interrupt.'
-                  : 'Start a live call for instant, full-duplex conversational voice with Gemini and live ERP synchronization.'}
+                  : 'Start a real-time voice conversation. Speak naturally and the AI will respond out loud; no typing or playback controls are needed.'}
               </div>
             )}
           </div>
@@ -1851,7 +1738,7 @@ export function AIAssistantPage() {
                 <div className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20">
                   <PhoneCall className="h-4 w-4" />
                 </div>
-                <span>Start Live Call</span>
+                <span>Start Voice Conversation</span>
               </button>
             ) : (
               <div className="flex items-center gap-2">
@@ -1907,7 +1794,7 @@ export function AIAssistantPage() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-4">
               <div className="flex items-center gap-2.5">
                 <Sliders className="h-5 w-5 text-indigo-600" />
-                <h3 id="settings-title" className="text-base font-bold text-slate-900">AI Assistant Settings</h3>
+                <h3 id="settings-title" className="text-base font-bold text-slate-900">Voice AI Settings</h3>
               </div>
               <button
                 onClick={() => setIsSettingsOpen(false)}

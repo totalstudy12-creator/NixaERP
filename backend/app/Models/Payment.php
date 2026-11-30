@@ -84,4 +84,10 @@ class Payment extends Model
     {
         return $this->hasMany(BankAccountTransaction::class, 'payment_id');
     }
+
+    public function whatsappMessages()
+    {
+        return $this->hasMany(WhatsAppMessage::class, 'reference_id')
+            ->where('reference_type', 'payment');
+    }
 }

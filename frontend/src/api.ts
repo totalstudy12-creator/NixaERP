@@ -3358,6 +3358,260 @@ export const apiClient = {
     return this.request('POST', `/finance/cash-drawer-transfers/${transferId}/reject`, data);
   },
 
+  /* ------------------- Demand Intelligence & AI Forecasting ------------------- */
+  async getDemandIntelligenceOverview(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/demand-intelligence/overview${query ? '?' + query : ''}`);
+  },
+
+  async getDemandForecasts(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/demand-intelligence/forecasts${query ? '?' + query : ''}`);
+  },
+
+  async getCustomerPredictions(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/demand-intelligence/customer-predictions${query ? '?' + query : ''}`);
+  },
+
+  async getReorderRecommendations(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/demand-intelligence/reorder-recommendations${query ? '?' + query : ''}`);
+  },
+
+  async getStockoutRisks(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/demand-intelligence/stockout-risks${query ? '?' + query : ''}`);
+  },
+
+  async getSeasonalForecasts(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/demand-intelligence/seasonal-forecasts${query ? '?' + query : ''}`);
+  },
+
+  async getSlowMovingInventory(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/demand-intelligence/slow-moving${query ? '?' + query : ''}`);
+  },
+
+  async getForecastAccuracy(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/demand-intelligence/accuracy${query ? '?' + query : ''}`);
+  },
+
+  async generateDemandIntelligence(data: Record<string, unknown> = {}) {
+    return this.request('POST', '/demand-intelligence/generate', data);
+  },
+
+  async approveReorderRecommendation(id: number, notes?: string) {
+    return this.request('POST', `/demand-intelligence/reorder-recommendations/${id}/approve`, { notes });
+  },
+
+  async createPurchaseOrderFromReorder(id: number) {
+    return this.request('POST', `/demand-intelligence/reorder-recommendations/${id}/create-po`);
+  },
+
+  async explainDemandPosition(productId: number) {
+    return this.request('GET', `/demand-intelligence/explain/${productId}`);
+  },
+
+  /* ------------------- Wuapi WhatsApp Integration ------------------- */
+  async getWhatsAppSettings() {
+    return this.request('GET', '/whatsapp/settings');
+  },
+
+  async saveWhatsAppSettings(data: Record<string, unknown>) {
+    return this.request('POST', '/whatsapp/settings', data);
+  },
+
+  async verifyWhatsAppConnection(apiKey?: string) {
+    return this.request('POST', '/whatsapp/verify-connection', { api_key: apiKey });
+  },
+
+  async getWhatsAppAccounts() {
+    return this.request('GET', '/whatsapp/accounts');
+  },
+
+  async syncWhatsAppAccounts() {
+    return this.request('POST', '/whatsapp/accounts/sync');
+  },
+
+  async createWhatsAppAccount(data: { name: string; proxy_country?: string; proxy_city?: string }) {
+    return this.request('POST', '/whatsapp/accounts', data);
+  },
+
+  async getWhatsAppAccountStatus(accountId: string) {
+    return this.request('GET', `/whatsapp/accounts/${accountId}/status`);
+  },
+
+  async requestWhatsAppPairingCode(accountId: string, phoneNumber: string) {
+    return this.request('POST', `/whatsapp/accounts/${accountId}/pair`, { phone_number: phoneNumber });
+  },
+
+  async reconnectWhatsAppAccount(accountId: string) {
+    return this.request('POST', `/whatsapp/accounts/${accountId}/reconnect`);
+  },
+
+  async disconnectWhatsAppAccount(accountId: string) {
+    return this.request('POST', `/whatsapp/accounts/${accountId}/disconnect`);
+  },
+
+  async setDefaultWhatsAppAccount(accountId: string) {
+    return this.request('POST', `/whatsapp/accounts/${accountId}/default`);
+  },
+
+  async deleteWhatsAppAccount(accountId: string) {
+    return this.request('DELETE', `/whatsapp/accounts/${accountId}`);
+  },
+
+  async getWhatsAppMessages(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/whatsapp/messages${query ? '?' + query : ''}`);
+  },
+
+  async getWhatsAppMessageStats() {
+    return this.request('GET', '/whatsapp/messages/stats');
+  },
+
+  async sendWhatsAppManualMessage(data: { to_number: string; text: string; account_id?: string }) {
+    return this.request('POST', '/whatsapp/messages/send', data);
+  },
+
+  async retryWhatsAppMessage(messageId: number) {
+    return this.request('POST', `/whatsapp/messages/${messageId}/retry`);
+  },
+
+  async sendInvoiceWhatsApp(invoiceId: number, phoneNumber?: string) {
+    return this.request('POST', `/whatsapp/invoices/${invoiceId}/send`, { phone_number: phoneNumber });
+  },
+
+  async sendCustomerLedgerWhatsApp(customerId: number, data: { start_date?: string; end_date?: string; phone_number?: string } = {}) {
+    return this.request('POST', `/whatsapp/customers/${customerId}/send-ledger`, data);
+  },
+
+  async sendPaymentReceiptWhatsApp(paymentId: number, phoneNumber?: string) {
+    return this.request('POST', `/whatsapp/payments/${paymentId}/send-receipt`, { phone_number: phoneNumber });
+  },
+
+  async sendCustomerReminderWhatsApp(customerId: number) {
+    return this.request('POST', `/whatsapp/customers/${customerId}/send-reminder`);
+  },
+
+  async updateCustomerWhatsAppConsent(customerId: number, data: { whatsapp_consent_status: string; whatsapp_number?: string; whatsapp_preferred_language?: string }) {
+    return this.request('POST', `/whatsapp/customers/${customerId}/consent`, data);
+  },
+
+  async broadcastWhatsAppAdminSummary() {
+    return this.request('POST', '/whatsapp/admin-summary/broadcast');
+  },
+
+  /* ------------------- Fast2SMS Gateway Integration ------------------- */
+  async getFast2SmsSettings() {
+    return this.request('GET', '/fast2sms/settings');
+  },
+
+  async saveFast2SmsSettings(data: Record<string, unknown>) {
+    return this.request('POST', '/fast2sms/settings', data);
+  },
+
+  async getFast2SmsWallet() {
+    return this.request('GET', '/fast2sms/wallet');
+  },
+
+  async sendFast2SmsTest(data: { phone: string; route: string; message?: string; otp?: string; dlt_id?: string; dlt_sender?: string; dlt_vars?: string }) {
+    return this.request('POST', '/fast2sms/send-test', data);
+  },
+
+  async getFast2SmsTemplates() {
+    return this.request('GET', '/fast2sms/templates');
+  },
+
+  async updateFast2SmsTemplates(templates: Record<string, unknown>) {
+    return this.request('PUT', '/fast2sms/templates', { templates });
+  },
+
+  async getFast2SmsLogs(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/fast2sms/logs${query ? '?' + query : ''}`);
+  },
+
+  async sendInvoiceFast2Sms(invoiceId: number, phone?: string) {
+    return this.request('POST', `/fast2sms/invoices/${invoiceId}/send`, { phone });
+  },
+
+  async sendCustomerReminderFast2Sms(customerId: number, data: { amount?: number; invoice_number?: string; phone?: string } = {}) {
+    return this.request('POST', `/fast2sms/customers/${customerId}/send-reminder`, data);
+  },
+
+  /* ------------------- Support Tickets System ------------------- */
+  async getSupportTickets(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/support-tickets${query ? '?' + query : ''}`);
+  },
+
+  async getSupportTicketStats(companyId?: number) {
+    const query = companyId ? `?company_id=${companyId}` : '';
+    return this.request('GET', `/support-tickets/stats${query}`);
+  },
+
+  async getSupportTicket(id: number) {
+    return this.request('GET', `/support-tickets/${id}`);
+  },
+
+  async createSupportTicket(data: FormData | Record<string, unknown>) {
+    return this.request('POST', '/support-tickets', data);
+  },
+
+  async updateSupportTicket(id: number, data: Record<string, unknown>) {
+    return this.request('PUT', `/support-tickets/${id}`, data);
+  },
+
+  async deleteSupportTicket(id: number) {
+    return this.request('DELETE', `/support-tickets/${id}`);
+  },
+
+  async assignSupportTicket(id: number, assignedTo: number | null) {
+    return this.request('POST', `/support-tickets/${id}/assign`, { assigned_to: assignedTo });
+  },
+
+  async updateSupportTicketStatus(id: number, status: string, note?: string) {
+    return this.request('POST', `/support-tickets/${id}/status`, { status, note });
+  },
+
+  async resolveSupportTicket(id: number, resolutionNotes: string) {
+    return this.request('POST', `/support-tickets/${id}/resolve`, { resolution_notes: resolutionNotes });
+  },
+
+  async reopenSupportTicket(id: number, reason: string) {
+    return this.request('POST', `/support-tickets/${id}/reopen`, { reason });
+  },
+
+  async closeSupportTicket(id: number, closingNotes?: string) {
+    return this.request('POST', `/support-tickets/${id}/close`, { closing_notes: closingNotes });
+  },
+
+  async addSupportTicketMessage(id: number, data: FormData | { message: string; type: string }) {
+    return this.request('POST', `/support-tickets/${id}/messages`, data);
+  },
+
+  async uploadSupportTicketAttachment(id: number, file: File, isInternal = false) {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (isInternal) {
+      formData.append('is_internal', '1');
+    }
+    return this.request('POST', `/support-tickets/${id}/attachments`, formData);
+  },
+
+  async convertWhatsAppToTicket(data: {
+    whatsapp_message_id: number;
+    subject: string;
+    category?: string;
+    priority?: string;
+    assigned_to?: number;
+  }) {
+    return this.request('POST', '/support-tickets/convert-whatsapp', data);
+  },
 };
 
 export default apiClient;

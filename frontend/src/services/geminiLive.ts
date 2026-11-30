@@ -80,12 +80,9 @@ export class GeminiLiveSession {
         throw new Error(tokenData.message || `Could not create a secure Live session (HTTP ${tokenResponse.status}). Check login, permission, and Settings → AI.`);
       }
 
-      const isEphemeral = tokenData.auth_type !== 'key' && (tokenData.token.startsWith('auth_tokens/') || tokenData.auth_type === 'ephemeral');
-      const wsEndpoint = isEphemeral
-        ? 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained'
-        : 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
-      const paramName = isEphemeral ? 'access_token' : 'key';
-      const ws = new WebSocket(`${wsEndpoint}?${paramName}=${encodeURIComponent(tokenData.token)}`);
+      const wsUrl = tokenData.ws_url ||
+        `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${encodeURIComponent(tokenData.token)}`;
+      const ws = new WebSocket(wsUrl);
       this.socket = ws;
       await new Promise<void>((resolve, reject) => {
         const timeout = window.setTimeout(() => reject(new Error('Timed out connecting to Gemini Live.')), 15000);

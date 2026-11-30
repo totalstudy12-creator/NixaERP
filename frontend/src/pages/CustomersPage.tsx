@@ -11,7 +11,7 @@ import {
   FiAlertTriangle, FiChevronDown, FiEye, FiEyeOff, FiMoreVertical,
   FiBookOpen, FiFileText, FiCreditCard, FiActivity, FiExternalLink,
   FiMail, FiPhone, FiMapPin, FiCalendar, FiPrinter, FiDollarSign, FiLock,
-  FiSearch, FiChevronLeft, FiChevronRight, FiChevronsLeft, FiChevronsRight,
+  FiSearch, FiSend, FiChevronLeft, FiChevronRight, FiChevronsLeft, FiChevronsRight,
 } from 'react-icons/fi';
 
 import { apiClient } from '../api';
@@ -2246,6 +2246,21 @@ export function CustomersPage() {
                 <Button type="button" variant="outline"
                   onClick={() => { const c = quickViewCustomer; setQuickViewCustomer(null); handleLedger(c); }}
                   className="h-9 rounded-xl text-sm text-emerald-600"><FiBookOpen className="mr-1.5" size={14} /> Ledger</Button>
+              )}
+              {safeNum(quickViewCustomer.outstanding_amount) > 0 && (
+                <Button type="button" variant="outline"
+                  onClick={async () => {
+                    const c = quickViewCustomer;
+                    try {
+                      const res = await apiClient.sendCustomerReminderWhatsApp(c.id);
+                      showSuccess('WhatsApp Reminder', res.data?.message || 'Payment reminder sent successfully.');
+                    } catch (err: unknown) {
+                      showError('Failed to send reminder', err instanceof Error ? err.message : 'Error sending WhatsApp reminder');
+                    }
+                  }}
+                  className="h-9 rounded-xl text-sm text-emerald-700 bg-emerald-50/70 border-emerald-200 hover:bg-emerald-100">
+                  <FiSend className="mr-1.5" size={14} /> Send WhatsApp Due Reminder
+                </Button>
               )}
               {canEditCustomer && (
                 <Button type="button" variant="outline"

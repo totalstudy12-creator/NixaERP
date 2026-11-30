@@ -183,6 +183,9 @@ class CanonicalPermissionsSeeder extends Seeder
             'reports.print',
             'edit orders',
             'delete orders',
+            'demand_intelligence.view',
+            'demand_intelligence.forecast.view',
+            'demand_intelligence.customer.view',
         ]);
 
         $purchaseCommon = [
@@ -251,6 +254,9 @@ class CanonicalPermissionsSeeder extends Seeder
             'products.import',
             'products.purchase_price.view',
             'products.purchase_price.edit',
+            'demand_intelligence.view',
+            'demand_intelligence.inventory.view',
+            'demand_intelligence.reorder.manage',
         ];
 
         $financeCommon = [
@@ -354,6 +360,32 @@ class CanonicalPermissionsSeeder extends Seeder
             'ai.providers.manage',
         ];
 
+        $supportCommon = [
+            'support_tickets.view',
+            'support_tickets.create',
+            'support_tickets.update',
+            'support_tickets.comment',
+            'support_tickets.internal_note',
+            'support_tickets.view_internal_notes',
+            'support_tickets.manage_attachments',
+            'support_tickets.download_attachments',
+            'support_tickets.resolve',
+        ];
+
+        $supportManager = array_merge($supportCommon, [
+            'support_tickets.view_all',
+            'support_tickets.assign',
+            'support_tickets.reassign',
+            'support_tickets.change_priority',
+            'support_tickets.change_status',
+            'support_tickets.reopen',
+            'support_tickets.close',
+            'support_tickets.manage_sla',
+            'support_tickets.view_analytics',
+            'support_tickets.export',
+            'support_tickets.delete',
+        ]);
+
         $executiveLeadership = array_unique(array_merge(
             $baseStaff,
             $salesManager,
@@ -363,11 +395,18 @@ class CanonicalPermissionsSeeder extends Seeder
             $hrCommon,
             $marketingCommon,
             $deliveryCommon,
+            $supportManager,
             [
                 'dashboard.view',
                 'ai.assistant.view',
                 'notifications.view',
                 'notifications.manage',
+                'whatsapp.view',
+                'whatsapp.manage_settings',
+                'whatsapp.send_invoice',
+                'whatsapp.send_ledger',
+                'whatsapp.send_receipt',
+                'whatsapp.send_reminder',
             ]
         ));
 
@@ -378,6 +417,7 @@ class CanonicalPermissionsSeeder extends Seeder
                 $purchaseCommon,
                 $wmsStaff,
                 $deliveryCommon,
+                $supportManager,
                 [
                     'income_expenses.view',
                     'income_expenses.create',
@@ -483,7 +523,9 @@ class CanonicalPermissionsSeeder extends Seeder
             'IT Manager'           => array_unique(array_merge($baseStaff, $itSupportCommon)),
             'IT Support'           => array_merge($baseStaff, $itSupportCommon),
             'Technical Support'    => array_merge($baseStaff, $itSupportCommon),
-            'Customer Support'     => array_merge($baseStaff, [
+            'Support Manager'      => array_unique(array_merge($baseStaff, $supportManager)),
+            'Support Agent'        => array_unique(array_merge($baseStaff, $supportCommon)),
+            'Customer Support'     => array_merge($baseStaff, $supportCommon, [
                 'customers.view',
                 'customers.ledger.view',
                 'invoices.view',

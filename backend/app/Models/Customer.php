@@ -55,6 +55,11 @@ class Customer extends Model
         'commission_rate',
         'kyc_status',
         'approved_at',
+        'whatsapp_number',
+        'whatsapp_consent_status',
+        'whatsapp_consent_at',
+        'whatsapp_opt_out_at',
+        'whatsapp_preferred_language',
     ];
 
     protected $casts = [
@@ -65,7 +70,24 @@ class Customer extends Model
         'wallet_balance' => 'decimal:2',
         'commission_rate' => 'decimal:2',
         'approved_at' => 'datetime',
+        'whatsapp_consent_at' => 'datetime',
+        'whatsapp_opt_out_at' => 'datetime',
     ];
+
+    public function whatsappMessages()
+    {
+        return $this->hasMany(WhatsAppMessage::class);
+    }
+
+    public function hasWhatsAppConsent(): bool
+    {
+        return $this->whatsapp_consent_status !== 'opted_out';
+    }
+
+    public function getEffectiveWhatsAppNumberAttribute(): ?string
+    {
+        return $this->whatsapp_number ?: ($this->phone ?: $this->contact_no);
+    }
 
     public function company()
     {

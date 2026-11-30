@@ -41,3 +41,26 @@ Schedule::command('telemetry:prune --days=30')
     ->timezone('Asia/Kolkata')
     ->name('prune-expired-telemetry')
     ->withoutOverlapping(30);
+
+// NixaERP Daily Statistical Demand Forecasting & Replenishment Intelligence Engine
+Schedule::command('demand-intelligence:generate --horizon=30d --backtest')
+    ->dailyAt('01:00')
+    ->timezone('Asia/Kolkata')
+    ->name('daily-demand-intelligence-forecast')
+    ->withoutOverlapping(45)
+    ->onOneServer();
+
+// NixaERP Wuapi WhatsApp Automation Schedules
+Schedule::command('whatsapp:send-reminders')
+    ->dailyAt('11:00')
+    ->timezone('Asia/Kolkata')
+    ->name('daily-whatsapp-reminders')
+    ->withoutOverlapping(30)
+    ->onOneServer();
+
+Schedule::command('whatsapp:send-admin-summary')
+    ->dailyAt('20:30')
+    ->timezone('Asia/Kolkata')
+    ->name('daily-whatsapp-admin-summary')
+    ->withoutOverlapping(15)
+    ->onOneServer();

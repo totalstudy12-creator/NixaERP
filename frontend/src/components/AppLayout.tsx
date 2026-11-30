@@ -56,7 +56,7 @@ export function AppLayout() {
 
           {/* Redesigned Modern Footer */}
           <footer className="mt-auto border-t border-slate-200/90 bg-white/90 backdrop-blur-md px-4 py-3.5 text-xs text-slate-600 sm:px-8">
-            <div className="mx-auto flex max-w-[1900px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-center sm:text-left">
+            <div className="mx-auto flex max-w-[2400px] 2xl:max-w-[2800px] flex-col gap-3 sm:flex-row sm:items-center sm:justify-between text-center sm:text-left">
               <div className="flex items-center justify-center sm:justify-start gap-2">
                 <span className="font-bold text-slate-800">RaptorERP</span>
                 <span className="text-slate-400">·</span>

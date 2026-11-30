@@ -26,8 +26,9 @@ class GoogleDriveService
             return $connection;
         }
 
-        $connection = BackupConnection::where('status', 'connected')
-            ->orWhere('is_active', true)
+        $connection = BackupConnection::where('provider', 'google_drive')
+            ->where('is_active', true)
+            ->whereNotNull('refresh_token')
             ->first();
 
         if (!$connection) {

@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\AiProvider;
+use App\Models\Setting;
+use Illuminate\Support\Facades\Crypt;
 
 class AiManager
 {
@@ -19,15 +21,17 @@ class AiManager
 
         // 1. If provider in DB has an empty or un-decryptable key, recover from database Setting first
         if ($provider && (empty($provider->key) || str_starts_with((string)$provider->key, 'eyJpdiI6Ik'))) {
-            $savedEnc = \App\Models\Setting::where('key', 'ai_gemini_api_key')->value('value');
+            $savedEnc = Setting::where('key', 'ai_gemini_api_key')->value('value');
             if ($savedEnc) {
                 try {
-                    $dec = \Illuminate\Support\Facades\Crypt::decryptString($savedEnc);
+                    $dec = Crypt::decryptString($savedEnc);
                     if (!empty($dec)) {
                         $provider->key = $dec;
                         $cfg = $provider->config ?? [];
                         $cfg['type'] = 'gemini';
-                        $cfg['model'] = \App\Models\Setting::where('key', 'ai_gemini_model')->value('value') ?: ($cfg['model'] ?? 'gemini-3.5-flash');
+                        $cfg['model'] = GeminiProvider::sanitizeModel(
+                            Setting::where('key', 'ai_gemini_model')->value('value') ?: ($cfg['model'] ?? 'gemini-2.5-flash')
+                        );
                         $provider->config = $cfg;
                     }
                 } catch (\Throwable $e) {}
@@ -37,7 +41,7 @@ class AiManager
                     $provider->key = env('GEMINI_API_KEY');
                     $cfg = $provider->config ?? [];
                     $cfg['type'] = 'gemini';
-                    $cfg['model'] = $cfg['model'] ?? env('GEMINI_MODEL', 'gemini-3.5-flash');
+                    $cfg['model'] = GeminiProvider::sanitizeModel($cfg['model'] ?? env('GEMINI_MODEL', 'gemini-2.5-flash'));
                     $provider->config = $cfg;
                 }
             }
@@ -45,17 +49,19 @@ class AiManager
 
         // 2. If no AiProvider record in DB, check database Setting table
         if (!$provider) {
-            $savedEnc = \App\Models\Setting::where('key', 'ai_gemini_api_key')->value('value');
+            $savedEnc = Setting::where('key', 'ai_gemini_api_key')->value('value');
             if ($savedEnc) {
                 try {
-                    $dec = \Illuminate\Support\Facades\Crypt::decryptString($savedEnc);
+                    $dec = Crypt::decryptString($savedEnc);
                     if (!empty($dec)) {
                         $provider = new AiProvider([
                             'name' => 'Google Gemini (Database)',
                             'key' => $dec,
                             'config' => [
                                 'type' => 'gemini',
-                                'model' => \App\Models\Setting::where('key', 'ai_gemini_model')->value('value') ?: 'gemini-3.5-flash',
+                                'model' => GeminiProvider::sanitizeModel(
+                                    Setting::where('key', 'ai_gemini_model')->value('value') ?: 'gemini-2.5-flash'
+                                ),
                             ],
                             'enabled' => true,
                         ]);
@@ -71,7 +77,7 @@ class AiManager
                 'key' => env('GEMINI_API_KEY'),
                 'config' => [
                     'type' => 'gemini',
-                    'model' => env('GEMINI_MODEL', 'gemini-3.5-flash'),
+                    'model' => GeminiProvider::sanitizeModel(env('GEMINI_MODEL', 'gemini-2.5-flash')),
                 ],
                 'enabled' => true,
             ]);
@@ -85,6 +91,13 @@ class AiManager
                 ],
                 'enabled' => true,
             ]);
+        }
+
+        // Ensure returned provider model is always sanitized
+        if ($provider && isset($provider->config['type']) && $provider->config['type'] === 'gemini') {
+            $cfg = $provider->config;
+            $cfg['model'] = GeminiProvider::sanitizeModel($cfg['model'] ?? null);
+            $provider->config = $cfg;
         }
 
         return $provider;

@@ -194,4 +194,37 @@ class AiAssistantApiTest extends TestCase
             ])
             ->assertJsonPath('success', true);
     }
+
+    public function test_gemini_live_token_requires_permission(): void
+    {
+        $user = User::factory()->create();
+
+        $response = $this->actingAsWithPermissions($user, [])
+            ->postJson('/api/gemini/live-token');
+
+        $response->assertForbidden();
+    }
+
+    public function test_gemini_live_token_returns_direct_ws_url_and_live_model(): void
+    {
+        $user = User::factory()->create();
+
+        $response = $this->actingAsWithPermissions($user, ['chat with ai assistant'])
+            ->postJson('/api/gemini/live-token');
+
+        $response->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('model', 'models/gemini-3.8-live')
+            ->assertJsonStructure([
+                'success',
+                'token',
+                'auth_type',
+                'ws_url',
+                'direct_ws_url',
+                'relay_ws_url',
+                'model',
+            ]);
+
+        $this->assertStringContainsString('wss://generativelanguage.googleapis.com', $response->json('ws_url'));
+    }
 }

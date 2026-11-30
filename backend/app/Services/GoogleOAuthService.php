@@ -186,8 +186,18 @@ class GoogleOAuthService
 
             if (in_array($error, ['invalid_grant', 'unauthorized_client'], true)) {
                 $connection->is_active = false;
+                $connection->refresh_token = null;
+                $connection->access_token = null;
                 $connection->last_error = "Authorization revoked by user or expired ({$error}): {$errorDesc}";
                 $connection->save();
+
+                Log::warning('[GoogleOAuthService] Token expired or revoked. Google Drive disconnected.', [
+                    'status' => $response->status(),
+                    'error' => $error,
+                    'error_description' => $errorDesc,
+                ]);
+
+                throw new RuntimeException("Google Drive authorization expired or revoked ({$error}). Reconnection required.");
             }
 
             Log::error('[GoogleOAuthService] Token refresh failed', ['status' => $response->status(), 'response' => $response->json()]);

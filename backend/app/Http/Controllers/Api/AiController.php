@@ -10,6 +10,7 @@ use App\Models\Product;
 use App\Models\Setting;
 use App\Services\AiContextService;
 use App\Services\AiManager;
+use App\Services\GeminiProvider;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -615,7 +616,8 @@ class AiController extends Controller
 
         if (!$providerModel) {
             $configuredKey = self::resolveGeminiKey();
-            $model = Setting::where('key', 'ai_gemini_model')->value('value') ?: env('GEMINI_MODEL', 'gemini-2.5-flash');
+            $rawModel = Setting::where('key', 'ai_gemini_model')->value('value') ?: env('GEMINI_MODEL', 'gemini-2.5-flash');
+            $model = GeminiProvider::sanitizeModel($rawModel);
 
             if ($configuredKey) {
                 $providerModel = new AiProvider([
@@ -773,12 +775,10 @@ class AiController extends Controller
 
             // Verified working Gemini models prioritized with fast failover (fastest first)
             $modelsToTry = [
-                'gemini-3.5-flash-lite',
-                'gemini-3.5-flash',
+                'gemini-2.5-flash',
+                'gemini-2.0-flash',
+                'gemini-1.5-flash',
                 'gemini-flash-latest',
-                'gemini-3.6-flash',
-                'gemini-3.7-flash',
-                'gemini-3.8-flash',
             ];
 
             $verifySsl = filter_var(env('GEMINI_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN);

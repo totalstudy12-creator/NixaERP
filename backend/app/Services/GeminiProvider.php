@@ -3,6 +3,9 @@
 namespace App\Services;
 
 use App\Models\AiProvider;
+use App\Models\Setting;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -10,24 +13,114 @@ class GeminiProvider implements AiProviderInterface
 {
     protected AiProvider $provider;
 
+    /**
+     * Active Google Gemini production models on v1beta API (verified with Google endpoint).
+     */
+    public const SUPPORTED_MODELS = [
+        'gemini-3-flash-preview',
+        'gemini-3.1-flash-lite-preview',
+        'gemini-flash-lite-latest',
+        'gemini-flash-latest',
+    ];
+
+    public const DEFAULT_MODEL = 'gemini-3-flash-preview';
+
     public function __construct(AiProvider $provider)
     {
         $this->provider = $provider;
     }
 
     /**
-     * Map configured or environment model to a validated, active Gemini model.
+     * Map any requested or persisted model string to a validated, active Gemini model.
+     * Maps legacy models (gemini-3.5, gemini-2.5, gemini-2.0, gemini-1.5) to active gemini-3-flash-preview.
+     */
+    public static function sanitizeModel(?string $model): string
+    {
+        $raw = strtolower(trim((string) $model));
+        if (
+            empty($raw) ||
+            str_contains($raw, '3.5') ||
+            str_contains($raw, '3.6') ||
+            str_contains($raw, '3.7') ||
+            str_contains($raw, '2.5') ||
+            str_contains($raw, '2.0') ||
+            str_contains($raw, '1.5')
+        ) {
+            return self::DEFAULT_MODEL;
+        }
+
+        return in_array($raw, self::SUPPORTED_MODELS, true) ? $raw : self::DEFAULT_MODEL;
+    }
+
+    /**
+     * Resolve the active model with fallback and self-heal any corrupted or deprecated database entries.
      */
     protected function resolveModel(?string $requestedModel): string
     {
-        $model = $requestedModel ?: ($this->provider->config['model'] ?? config('services.gemini.model', env('GEMINI_MODEL', 'gemini-3.5-flash')));
+        $candidate = $requestedModel
+            ?: ($this->provider->config['model'] ?? null)
+            ?: Setting::where('key', 'ai_gemini_model')->value('value')
+            ?: config('services.gemini.model', env('GEMINI_MODEL', self::DEFAULT_MODEL));
 
-        return $model ?: 'gemini-3.5-flash';
+        $sanitized = self::sanitizeModel($candidate);
+
+        // Self-heal corrupted or deprecated database configurations
+        if ($candidate && $candidate !== $sanitized) {
+            try {
+                Setting::where('key', 'ai_gemini_model')->update(['value' => $sanitized]);
+                if (isset($this->provider->id)) {
+                    $cfg = $this->provider->config ?? [];
+                    if (($cfg['model'] ?? '') !== $sanitized) {
+                        $cfg['model'] = $sanitized;
+                        $this->provider->config = $cfg;
+                        $this->provider->save();
+                    }
+                }
+            } catch (\Throwable $t) {
+                // Ignore silent self-heal failure
+            }
+        }
+
+        return $sanitized;
+    }
+
+    /**
+     * Resolve active API key from provider instance, database settings, or environment.
+     */
+    protected function resolveApiKey(): ?string
+    {
+        // 1. Direct provider key
+        if (!empty($this->provider->key) && !str_starts_with((string)$this->provider->key, 'eyJpdiI6Ik')) {
+            return trim((string) $this->provider->key);
+        }
+
+        // 2. Encrypted setting in settings table
+        try {
+            $savedKey = Setting::where('key', 'ai_gemini_api_key')->value('value');
+            if (!empty($savedKey)) {
+                try {
+                    $dec = Crypt::decryptString($savedKey);
+                    if (!empty($dec)) {
+                        return trim($dec);
+                    }
+                } catch (\Throwable $e) {
+                    if (!str_starts_with($savedKey, 'eyJpdiI6')) {
+                        return trim($savedKey);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            // Ignore settings resolution failure
+        }
+
+        // 3. Fallback to services/env
+        $envKey = config('services.gemini.key', env('GEMINI_API_KEY'));
+        return !empty($envKey) ? trim((string) $envKey) : null;
     }
 
     public function chat(array $messages, array $options = []): array
     {
-        $key = $this->provider->key ?: config('services.gemini.key', env('GEMINI_API_KEY'));
+        $key = $this->resolveApiKey();
         if (!$key) {
             throw new \Exception('Gemini API key not configured for provider ' . $this->provider->name);
         }
@@ -74,19 +167,27 @@ class GeminiProvider implements AiProviderInterface
             $payload['systemInstruction'] = $systemInstruction;
         }
 
-        $modelsToTry = array_unique(array_filter([$model, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-2.5-flash']));
-        $lastError = null;
+        // Production failover candidates (strictly verified models)
+        $modelsToTry = array_values(array_unique([
+            $model,
+            'gemini-3-flash-preview',
+            'gemini-3.1-flash-lite-preview',
+            'gemini-flash-lite-latest',
+        ]));
 
-        // Verify TLS certificate in production; allow dev override only if explicitly configured
+        $lastError = null;
         $verifySsl = filter_var(env('GEMINI_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN);
 
         foreach ($modelsToTry as $candidateModel) {
+            $startTime = microtime(true);
             try {
                 $url = 'https://generativelanguage.googleapis.com/v1beta/models/'
                     . rawurlencode($candidateModel)
-                    . ':generateContent';
+                    . ':generateContent?key='
+                    . rawurlencode($key);
 
-                $httpRequest = Http::timeout(25)
+                $httpRequest = Http::timeout(6)
+                    ->connectTimeout(3)
                     ->withHeaders([
                         'Content-Type' => 'application/json',
                         'x-goog-api-key' => $key,
@@ -97,11 +198,13 @@ class GeminiProvider implements AiProviderInterface
                 }
 
                 $response = $httpRequest->post($url, $payload);
+                $duration = round((microtime(true) - $startTime) * 1000, 2);
 
                 if (!$response->successful()) {
+                    $status = $response->status();
                     $body = $response->json() ?: [];
-                    $errMsg = data_get($body, 'error.message', 'HTTP ' . $response->status());
-                    Log::warning("Gemini model {$candidateModel} failed: {$errMsg}");
+                    $errMsg = data_get($body, 'error.message', 'HTTP ' . $status);
+                    Log::warning("Gemini model {$candidateModel} returned HTTP {$status} after {$duration}ms: {$errMsg}");
                     $lastError = $errMsg;
                     continue;
                 }
@@ -129,31 +232,35 @@ class GeminiProvider implements AiProviderInterface
                         'reply' => $replyText,
                         'meta' => [
                             'model' => $candidateModel,
+                            'duration_ms' => $duration,
                             'finishReason' => data_get($candidates[0], 'finishReason'),
                         ],
                     ];
                 }
+            } catch (ConnectionException $e) {
+                $duration = round((microtime(true) - $startTime) * 1000, 2);
+                Log::warning("Gemini connection timeout for {$candidateModel} after {$duration}ms: " . $e->getMessage());
+                $lastError = "Connection timeout after {$duration}ms on {$candidateModel}";
             } catch (\Throwable $e) {
-                Log::warning("Gemini connection exception for {$candidateModel}: " . $e->getMessage());
+                $duration = round((microtime(true) - $startTime) * 1000, 2);
+                Log::warning("Gemini request exception for {$candidateModel} after {$duration}ms: " . $e->getMessage());
                 $lastError = $e->getMessage();
             }
         }
 
-        throw new \Exception('Gemini generation failed: ' . ($lastError ?: 'No response returned'));
+        throw new \Exception('Gemini generation failed across all candidates: ' . ($lastError ?: 'No response returned'));
     }
 
-    // New: Generate voice response (text + TTS audio)
+    /**
+     * Generate conversational voice response (text + speech audio).
+     */
     public function generateVoiceResponse(array $payload): array
     {
-        // Expected $payload keys: message, audioBase64, audioMime, voice, persona, chatHistory
         $message = $payload['message'] ?? null;
-        $audioBase64 = $payload['audioBase64'] ?? null;
-        $audioMime = $payload['audioMime'] ?? 'audio/webm';
         $voice = $payload['voice'] ?? 'Zephyr';
         $persona = $payload['persona'] ?? 'executive';
         $chatHistory = $payload['chatHistory'] ?? [];
 
-        // Build base messages for Gemini chat
         $messages = [];
         if (!empty($chatHistory) && is_array($chatHistory)) {
             foreach ($chatHistory as $h) {
@@ -164,54 +271,57 @@ class GeminiProvider implements AiProviderInterface
             $messages[] = ['role' => 'user', 'content' => $message];
         }
 
-        // Obtain text response via chat()
         $chatResult = $this->chat($messages);
         $replyText = $chatResult['reply'] ?? '';
 
-        // Clean for TTS
         $speechCleanedText = preg_replace('/[*#_`>]/', '', $replyText);
         $speechCleanedText = preg_replace('/\[([^\]]+)\]\([^)]*\)/', '$1', $speechCleanedText);
         $speechCleanedText = trim($speechCleanedText);
 
-        // Prepare Gemini TTS request
-        $validVoice = in_array($voice, ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir']) ? $voice : 'Zephyr';
-        $ttsPayload = [
-            'model' => 'gemini-3.8-flash-lite-tts',
-            'contents' => [
-                [
-                    'role' => 'user',
-                    'parts' => [[
-                        'text' => $speechCleanedText,
-                        'speechMetadata' => [
-                            'style' => $persona === 'aanya_hindi' || $validVoice === 'Kore'
-                                ? 'Lively, expressive Indian female speaker with emotional warmth, joyful laughter, and natural conversational cadence'
-                                : 'Articulate, confident, natural speaking cadence',
-                        ],
-                    ]],
-                ],
-            ],
-            'config' => [
-                'responseModalities' => ['AUDIO'],
-                'speechConfig' => [
-                    'voiceConfig' => [
-                        'prebuiltVoiceConfig' => ['voiceName' => $validVoice],
-                    ],
-                ],
-            ],
-        ];
-
-        // Send TTS request
-        $key = $this->provider->key ?: config('services.gemini.key', env('GEMINI_API_KEY'));
-        $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode('gemini-3.8-flash-lite-tts') . ':generateContent';
-        $http = Http::timeout(30)->withHeaders([
-            'Content-Type' => 'application/json',
-            'x-goog-api-key' => $key,
-        ]);
-        $ttsResp = $http->post($url, $ttsPayload);
+        $validVoice = in_array($voice, ['Zephyr', 'Puck', 'Charon', 'Kore', 'Fenrir'], true) ? $voice : 'Zephyr';
         $audioWavBase64 = null;
-        if ($ttsResp->successful()) {
-            $ttsData = $ttsResp->json();
-            $audioWavBase64 = data_get($ttsData, 'candidates.0.content.parts.0.inlineData.data');
+
+        // TTS generation wrapped in safe try/catch
+        try {
+            $key = $this->resolveApiKey();
+            if ($key && !empty($speechCleanedText)) {
+                $ttsPayload = [
+                    'contents' => [
+                        [
+                            'role' => 'user',
+                            'parts' => [[
+                                'text' => $speechCleanedText,
+                                'speechMetadata' => [
+                                    'style' => $persona === 'aanya_hindi' || $validVoice === 'Kore'
+                                        ? 'Lively, expressive Indian female speaker with emotional warmth, joyful laughter, and natural conversational cadence'
+                                        : 'Articulate, confident, natural speaking cadence',
+                                ],
+                            ]],
+                        ],
+                    ],
+                    'generationConfig' => [
+                        'responseModalities' => ['AUDIO'],
+                        'speechConfig' => [
+                            'voiceConfig' => [
+                                'prebuiltVoiceConfig' => ['voiceName' => $validVoice],
+                            ],
+                        ],
+                    ],
+                ];
+
+                $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode('gemini-2.5-flash-preview-tts') . ':generateContent?key=' . rawurlencode($key);
+                $resp = Http::timeout(10)->connectTimeout(4)->withHeaders([
+                    'Content-Type' => 'application/json',
+                    'x-goog-api-key' => $key,
+                ])->post($url, $ttsPayload);
+
+                if ($resp->successful()) {
+                    $ttsData = $resp->json();
+                    $audioWavBase64 = data_get($ttsData, 'candidates.0.content.parts.0.inlineData.data');
+                }
+            }
+        } catch (\Throwable $t) {
+            Log::warning('Gemini TTS audio synthesis bypassed: ' . $t->getMessage());
         }
 
         return [
@@ -222,12 +332,17 @@ class GeminiProvider implements AiProviderInterface
         ];
     }
 
-    // New: Simple transcription wrapper
+    /**
+     * Speech-to-text audio transcription.
+     */
     public function transcribeAudio(string $base64, string $mime = 'audio/webm'): string
     {
-        $key = $this->provider->key ?: config('services.gemini.key', env('GEMINI_API_KEY'));
+        $key = $this->resolveApiKey();
+        if (!$key) {
+            return '';
+        }
+
         $payload = [
-            'model' => 'gemini-3.5-transcribe',
             'contents' => [
                 [
                     'parts' => [
@@ -244,17 +359,24 @@ class GeminiProvider implements AiProviderInterface
                 ],
             ],
         ];
-        $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode('gemini-3.5-transcribe') . ':generateContent';
-        $http = Http::timeout(30)->withHeaders([
-            'Content-Type' => 'application/json',
-            'x-goog-api-key' => $key,
-        ]);
-        $resp = $http->post($url, $payload);
-        if ($resp->successful()) {
-            $data = $resp->json();
-            return trim(data_get($data, 'candidates.0.content.parts.0.text', ''));
+
+        $url = 'https://generativelanguage.googleapis.com/v1beta/models/' . rawurlencode(self::DEFAULT_MODEL) . ':generateContent?key=' . rawurlencode($key);
+
+        try {
+            $resp = Http::timeout(10)->connectTimeout(4)->withHeaders([
+                'Content-Type' => 'application/json',
+                'x-goog-api-key' => $key,
+            ])->post($url, $payload);
+
+            if ($resp->successful()) {
+                $data = $resp->json();
+                return trim((string) data_get($data, 'candidates.0.content.parts.0.text', ''));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Gemini audio transcription error: ' . $e->getMessage());
         }
-        throw new \Exception('Transcription failed');
+
+        return '';
     }
 
     public function info(): array
@@ -265,5 +387,4 @@ class GeminiProvider implements AiProviderInterface
             'model' => $this->resolveModel(null),
         ];
     }
-
 }

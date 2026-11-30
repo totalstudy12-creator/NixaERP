@@ -249,4 +249,10 @@ class Invoice extends Model
 
         return $prefix . str_pad($newNumber, 4, '0', STR_PAD_LEFT);
     }
+
+    public function whatsappMessages()
+    {
+        return $this->hasMany(WhatsAppMessage::class, 'reference_id')
+            ->where('reference_type', 'invoice');
+    }
 }

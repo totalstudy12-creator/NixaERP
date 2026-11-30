@@ -4,6 +4,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   FiArrowLeft,
   FiPrinter,
+  FiSend,
   FiDownload,
   FiRefreshCw,
   FiCalendar,
@@ -594,6 +595,29 @@ export function CustomerLedgerPage() {
 
   const handlePrint = useCallback(() => window.print(), []);
 
+  const [sendingWhatsApp, setSendingWhatsApp] = useState(false);
+
+  const handleSendWhatsAppLedger = useCallback(async () => {
+    if (!customer) return;
+    setSendingWhatsApp(true);
+    try {
+      const res = await apiClient.sendCustomerLedgerWhatsApp(customer.id, {
+        start_date: fromDate,
+        end_date: toDate,
+      });
+      if (res.data?.success) {
+        showSuccess('WhatsApp Dispatched', `Statement of Account PDF sent to ${customer.name} via WhatsApp.`);
+      } else {
+        showError('WhatsApp Failed', res.data?.message || 'Failed to dispatch ledger.');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to send ledger statement via WhatsApp';
+      showError('WhatsApp Error', msg);
+    } finally {
+      setSendingWhatsApp(false);
+    }
+  }, [customer, fromDate, toDate, showError, showSuccess]);
+
   /* ===== EARLY RETURNS ===== */
 
   if (!canViewCustomers) {
@@ -725,6 +749,18 @@ export function CustomerLedgerPage() {
           >
             <FiPrinter className="mr-2 h-3.5 w-3.5" />
             Print Statement
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleSendWhatsAppLedger}
+            disabled={sendingWhatsApp}
+            className="rounded-xl h-9 text-emerald-700 bg-emerald-50/60 border-emerald-200 hover:bg-emerald-100"
+            aria-label="Send statement via WhatsApp"
+            title="Dispatch official PDF ledger statement to customer WhatsApp"
+          >
+            <FiSend className={`mr-2 h-3.5 w-3.5 ${sendingWhatsApp ? 'animate-spin' : ''}`} />
+            {sendingWhatsApp ? 'Sending...' : 'Send on WhatsApp'}
           </Button>
           {canRecordPayment && (
             <Button

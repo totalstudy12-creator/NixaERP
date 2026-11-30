@@ -42,6 +42,7 @@ import {
   FiCpu,
   FiLock,
   FiClock,
+  FiMessageSquare,
 } from 'react-icons/fi';
 
 import { apiClient, API_BASE } from '../api';
@@ -49,6 +50,8 @@ import { useNotification } from '../components/NotificationContext';
 import { TwoFactorSettings } from '../features/security/TwoFactorSettings';
 import { ConnectedAppsSettings } from '../features/apps/ConnectedAppsSettings';
 import { UserBanManagement } from '../features/security/UserBanManagement';
+import { WhatsAppIntegrationSettings } from '../features/whatsapp/WhatsAppIntegrationSettings';
+import { Fast2SmsSettings } from '../features/sms/Fast2SmsSettings';
 import { FiSmartphone } from 'react-icons/fi';
 import { useAuthStore } from '../store/auth';
 import { getCronHealth, type CronTask } from '../services/healthService';
@@ -117,7 +120,7 @@ interface WhatsAppConnectionStatus {
   last_error?: string | null;
 }
 
-type ActiveTab = 'settings' | 'providers' | 'printer' | 'applications' | 'api' | 'ai' | 'security' | 'operations';
+type ActiveTab = 'settings' | 'providers' | 'printer' | 'applications' | 'api' | 'ai' | 'security' | 'operations' | 'whatsapp' | 'sms';
 
 interface AiConfig {
   provider: 'gemini';
@@ -444,6 +447,8 @@ export function SettingsPage() {
   const canViewProviders  = canViewChannelProviders || canViewWhatsAppProvider;
   const canConnectWhatsApp = can(['notifications.whatsapp.connect', 'notifications.providers']);
   const canLogoutWhatsApp = can(['notifications.whatsapp.logout', 'notifications.providers']);
+  const canWhatsAppView = can('whatsapp.view') || can('whatsapp.manage_settings') || canViewSettings;
+  const canSmsView = can('sms.view') || can('sms.manage_settings') || canViewSettings;
 
   // ---------------------------------------------------------------------------
   // General settings state
@@ -1227,8 +1232,10 @@ export function SettingsPage() {
     if (canSecurityView) tabs.push('security');
     if (canViewSettings || canViewScheduledJobs) tabs.push('operations');
     if (canViewProviders) tabs.push('providers');
+    if (canWhatsAppView) tabs.push('whatsapp');
+    if (canSmsView) tabs.push('sms');
     return tabs;
-  }, [canViewSettings, canPrinterView, canAiView, canApiView, canSecurityView, canViewScheduledJobs, canViewProviders]);
+  }, [canViewSettings, canPrinterView, canAiView, canApiView, canSecurityView, canViewScheduledJobs, canViewProviders, canWhatsAppView, canSmsView]);
 
   useEffect(() => {
     const tabParam = searchParams.get('tab');
@@ -1673,7 +1680,7 @@ export function SettingsPage() {
 
   const renderInput = (setting: SettingItem) => {
     const commonClasses =
-      'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-200 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500';
+      'w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs outline-none transition focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white';
     const safeValue = String(setting.value ?? '');
     const disabled = !canUpdateSettings;
 
@@ -1687,8 +1694,8 @@ export function SettingsPage() {
             }
             disabled={disabled}
             className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
-              setting.value === 'true' ? 'bg-blue-600' : 'bg-slate-300'
-            } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
+              setting.value === 'true' ? 'bg-emerald-500' : 'bg-slate-300'
+            } ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}
             aria-pressed={setting.value === 'true'}
           >
             <span
@@ -1854,137 +1861,212 @@ export function SettingsPage() {
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="mb-6 flex flex-wrap gap-2">
-        {availableTabs.includes('settings') && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
-              activeTab === 'settings'
-                ? 'bg-slate-900 text-white shadow-lg'
-                : 'bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <FiSettings className="mr-1 inline" size={14} />
-            Settings
-          </button>
-        )}
+      {/* Tabs — mobile-horizontal-scroll */}
+      <div className="mb-6 overflow-x-auto rounded-2xl bg-white/70 p-1.5 shadow-sm ring-1 ring-slate-200/80 backdrop-blur-sm dark:bg-slate-900/70 dark:ring-slate-700/60">
+        <div className="flex min-w-max gap-1">
+          {availableTabs.includes('settings') && (
+            <button
+              type="button"
+              onClick={() => switchTab('settings')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'settings'
+                  ? 'bg-slate-900 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiSettings size={13} />
+              <span>General</span>
+            </button>
+          )}
 
-        {availableTabs.includes('providers') && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('providers')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition ${activeTab === 'providers' ? 'bg-slate-900 text-white shadow-lg' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
-          >
-            <FiRadio className="mr-1 inline" size={14} />
-            Providers
-          </button>
-        )}
+          {availableTabs.includes('providers') && (
+            <button
+              type="button"
+              onClick={() => switchTab('providers')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'providers'
+                  ? 'bg-slate-900 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiRadio size={13} />
+              <span>Providers</span>
+            </button>
+          )}
 
-        {availableTabs.includes('printer') && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('printer')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
-              activeTab === 'printer'
-                ? 'bg-slate-900 text-white shadow-lg'
-                : 'bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <FiPrinter className="mr-1 inline" size={14} />
-            Printer
-          </button>
-        )}
+          {availableTabs.includes('printer') && (
+            <button
+              type="button"
+              onClick={() => switchTab('printer')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'printer'
+                  ? 'bg-cyan-700 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiPrinter size={13} />
+              <span>Printer</span>
+            </button>
+          )}
 
-        {availableTabs.includes('applications') && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('applications')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
-              activeTab === 'applications'
-                ? 'bg-slate-900 text-white shadow-lg'
-                : 'bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <FiSmartphone className="mr-1 inline" size={14} />
-            Mobile Apps &amp; OTA
-          </button>
-        )}
+          {availableTabs.includes('applications') && (
+            <button
+              type="button"
+              onClick={() => switchTab('applications')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'applications'
+                  ? 'bg-slate-900 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiSmartphone size={13} />
+              <span>Mobile Apps</span>
+            </button>
+          )}
 
-        {availableTabs.includes('ai') && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('ai')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
-              activeTab === 'ai'
-                ? 'bg-slate-900 text-white shadow-lg'
-                : 'bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <FiZap className="mr-1 inline" size={14} />
-            AI
-          </button>
-        )}
+          {availableTabs.includes('ai') && (
+            <button
+              type="button"
+              onClick={() => switchTab('ai')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'ai'
+                  ? 'bg-violet-700 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiZap size={13} />
+              <span>AI Engine</span>
+            </button>
+          )}
 
-        {availableTabs.includes('api') && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('api')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
-              activeTab === 'api'
-                ? 'bg-slate-900 text-white shadow-lg'
-                : 'bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <FiCode className="mr-1 inline" size={14} />
-            API &amp; MCP
-          </button>
-        )}
+          {availableTabs.includes('api') && (
+            <button
+              type="button"
+              onClick={() => switchTab('api')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'api'
+                  ? 'bg-emerald-700 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiCode size={13} />
+              <span>API &amp; MCP</span>
+            </button>
+          )}
 
-        {availableTabs.includes('security') && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('security')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition ${
-              activeTab === 'security'
-                ? 'bg-slate-900 text-white shadow-lg'
-                : 'bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <FiShield className="mr-1 inline" size={14} />
-            Security
-          </button>
-        )}
+          {availableTabs.includes('security') && (
+            <button
+              type="button"
+              onClick={() => switchTab('security')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'security'
+                  ? 'bg-rose-700 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiShield size={13} />
+              <span>Security</span>
+            </button>
+          )}
 
-        {availableTabs.includes('operations') && (
-          <button
-            type="button"
-            onClick={() => switchTab('operations')}
-            className={`rounded-xl px-4 py-2 text-sm font-medium transition ${activeTab === 'operations' ? 'bg-slate-900 text-white shadow-lg' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
-            title="View scheduled tasks, live execution telemetry, queue worker health, and cPanel cron setup."
-          >
-            <FiClock className="mr-1 inline" size={14} />
-            Scheduled Jobs &amp; Cron
-          </button>
-        )}
+          {availableTabs.includes('operations') && (
+            <button
+              type="button"
+              onClick={() => switchTab('operations')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'operations'
+                  ? 'bg-amber-700 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+              title="Scheduled tasks, live telemetry, queue health, cPanel cron setup"
+            >
+              <FiClock size={13} />
+              <span>Cron &amp; Jobs</span>
+            </button>
+          )}
+
+          {availableTabs.includes('whatsapp') && (
+            <button
+              type="button"
+              onClick={() => switchTab('whatsapp')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'whatsapp'
+                  ? 'bg-green-700 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiMessageSquare size={13} />
+              <span>WhatsApp</span>
+            </button>
+          )}
+
+          {availableTabs.includes('sms') && (
+            <button
+              type="button"
+              onClick={() => switchTab('sms')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'sms'
+                  ? 'bg-cyan-700 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <FiSmartphone size={13} />
+              <span>Fast2SMS</span>
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Search */}
+      {/* Search + Quick Stats */}
       {activeTab === 'settings' && (
-        <div className="mb-6 flex flex-col gap-4 sm:flex-row">
-          <div className="relative max-w-md flex-1">
-            <FiSearch className="absolute left-3 top-2.5 text-slate-400" size={18} />
-            <input
-              type="text"
-              placeholder="Search settings..."
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm outline-none transition placeholder:text-slate-400 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-100"
-            />
+        <div className="mb-6 space-y-3">
+          {/* Stats bar */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Total Settings</p>
+              <p className="mt-0.5 text-xl font-bold text-slate-800 dark:text-white">{totalSettings}</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Groups</p>
+              <p className="mt-0.5 text-xl font-bold text-slate-800 dark:text-white">{Object.keys(groupedSettings).length}</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Visible</p>
+              <p className="mt-0.5 text-xl font-bold text-emerald-600">{visibleSettings}</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <p className="text-xs font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">Changed</p>
+              <p className="mt-0.5 text-xl font-bold text-amber-600">
+                {settings.filter((s) => s.value !== s.defaultValue).length}
+              </p>
+            </div>
           </div>
-          <div className="flex items-center text-sm text-slate-500">
-            {visibleSettings} of {totalSettings} settings
+          {/* Search + actions */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+              <input
+                type="text"
+                placeholder="Search settings by key or description…"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm outline-none transition placeholder:text-slate-400 focus:border-emerald-400 focus:ring-4 focus:ring-emerald-100 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-emerald-500"
+              />
+            </div>
+            {canUpdateSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  const exportData = JSON.stringify(settings.map(({ key, value, group, description }) => ({ key, value, group, description })), null, 2);
+                  void navigator.clipboard.writeText(exportData);
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-600 shadow-sm transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                title="Export all settings as JSON to clipboard"
+              >
+                <FiCopy size={13} />
+                Export JSON
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1998,11 +2080,17 @@ export function SettingsPage() {
       )}
 
       {activeTab === 'providers' && (
-        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-col justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center">
+        <section className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-col justify-between gap-4 bg-slate-950 px-6 py-5 sm:flex-row sm:items-center">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">Notification providers</h2>
-              <p className="mt-1 text-xs text-slate-500">Email and messaging credentials are managed by the server.</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">
+                Channel Dispatchers
+              </p>
+              <h2 className="mt-1 flex items-center gap-2 text-xl font-bold text-white">
+                <FiRadio className="text-emerald-300" size={20} />
+                Notification Providers
+              </h2>
+              <p className="mt-1 text-xs text-slate-300">Email, SMS, WhatsApp and messaging credentials managed by the server.</p>
             </div>
             {canConnectWhatsApp && (
               <div className="flex flex-wrap gap-2">
@@ -2010,7 +2098,7 @@ export function SettingsPage() {
                   type="button"
                   onClick={() => void connectWhatsApp()}
                   disabled={providerAction !== null}
-                  className="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                  className="rounded-xl bg-emerald-400 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-300 disabled:opacity-60"
                 >
                   {providerAction === 'connect' ? 'Connecting…' : whatsappConnection?.ready ? 'Reconnect WhatsApp' : 'Connect WhatsApp'}
                 </button>
@@ -2019,7 +2107,7 @@ export function SettingsPage() {
                     type="button"
                     onClick={() => void logoutWhatsApp()}
                     disabled={providerAction !== null}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                    className="rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white hover:bg-white/20 disabled:opacity-60"
                   >
                     {providerAction === 'logout' ? 'Logging out…' : 'Logout'}
                   </button>
@@ -2039,7 +2127,7 @@ export function SettingsPage() {
             {[
               { key: 'whatsapp', label: 'WhatsApp Web.js' },
               { key: 'email', label: 'Email' },
-              { key: 'sms', label: 'SMS / Twilio' },
+              { key: 'sms', label: 'SMS Gateway (Fast2SMS / Twilio)' },
               { key: 'push', label: 'Browser Push' },
               { key: 'in_app', label: 'In-App' },
             ].filter((provider) => provider.key === 'whatsapp' ? canViewWhatsAppProvider : canViewChannelProviders).map((provider) => {
@@ -2065,6 +2153,18 @@ export function SettingsPage() {
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-500">{detail}</p>
+                      {provider.key === 'sms' && (
+                        <div className="mt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => switchTab('sms')}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-300 bg-cyan-50 px-3.5 py-1.5 text-xs font-semibold text-cyan-800 transition hover:bg-cyan-100 dark:border-cyan-800 dark:bg-cyan-950/40 dark:text-cyan-300 dark:hover:bg-cyan-900/60"
+                          >
+                            <FiSmartphone size={13} />
+                            Configure Fast2SMS Gateway &amp; Templates
+                          </button>
+                        </div>
+                      )}
                       {provider.key === 'push' && channel?.subscriptions !== undefined && (
                         <p className="mt-1 text-[11px] text-slate-400">{channel.subscriptions} device subscriptions</p>
                       )}
@@ -2312,7 +2412,7 @@ export function SettingsPage() {
                 return (
                   <div
                     key={group}
-                    className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm"
+                    className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"
                   >
                     <button
                       type="button"
@@ -2402,7 +2502,7 @@ export function SettingsPage() {
                                     type="button"
                                     onClick={() => void saveSetting(setting)}
                                     disabled={saving[setting.key]}
-                                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-700 disabled:opacity-60 dark:bg-emerald-600 dark:hover:bg-emerald-500"
                                   >
                                     {saving[setting.key] ? (
                                       <FiRefreshCw className="animate-spin" size={14} />
@@ -2428,33 +2528,37 @@ export function SettingsPage() {
       {/* PRINTER TAB */}
       {activeTab === 'printer' && (
         <div className="space-y-6">
-          <div className="rounded-2xl border border-cyan-200 bg-gradient-to-r from-cyan-50 via-white to-blue-50 p-5 shadow-sm">
-            <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-600">
-                  Thermal / A4 Printer Setup
-                </p>
-                <h2 className="mt-1 text-xl font-bold text-slate-800">
-                  Default Printer &amp; Bluetooth Connection
-                </h2>
-                <p className="text-sm text-slate-600">
-                  Select format and connect Bluetooth thermal printers.
-                </p>
-              </div>
+          <div className="rounded-3xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            {/* Printer header */}
+            <div className="rounded-t-3xl bg-slate-950 px-6 py-5">
+              <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">
+                    Thermal / A4 Printer Setup
+                  </p>
+                  <h2 className="mt-1 flex items-center gap-2 text-xl font-bold text-white">
+                    <FiPrinter className="text-cyan-300" size={20} />
+                    Default Printer &amp; Bluetooth Connection
+                  </h2>
+                  <p className="mt-1 text-sm text-slate-300">
+                    Select format and connect Bluetooth thermal printers.
+                  </p>
+                </div>
 
               {canPrinterUpdate && (
                 <button
                   type="button"
                   onClick={() => void savePrinterSettings()}
                   disabled={saving.printer}
-                  className="rounded-xl bg-cyan-600 px-4 py-2 text-sm font-medium text-white hover:bg-cyan-700 disabled:opacity-60"
+                  className="rounded-xl bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-300 disabled:opacity-60"
                 >
                   {saving.printer ? 'Saving...' : 'Save printer settings'}
                 </button>
               )}
+              </div>
             </div>
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-200 bg-cyan-50/60 p-4">
+            <div className="p-6 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-200 bg-cyan-50/60 p-4 dark:border-cyan-900/40 dark:bg-cyan-950/20">
               <label className="flex items-center gap-2.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -2648,24 +2752,25 @@ export function SettingsPage() {
                 </p>
               )}
             </div>
-          </div>
+            </div>{/* end p-6 inner content */}
+          </div>{/* end rounded-3xl card */}
         </div>
       )}
 
       {/* AI TAB */}
       {activeTab === 'ai' && (
         <div className="space-y-6">
-          <div className="rounded-2xl border border-violet-200 bg-gradient-to-r from-violet-50 via-white to-indigo-50 p-5 shadow-sm">
+          <div className="rounded-3xl bg-slate-950 px-6 py-5 shadow-xl">
             <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-violet-600">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-violet-300">
                   AI Provider Configuration
                 </p>
-                <h2 className="mt-1 flex items-center gap-2 text-xl font-bold text-slate-800">
-                  <FiCpu className="text-violet-600" size={20} />
+                <h2 className="mt-1 flex items-center gap-2 text-xl font-bold text-white">
+                  <FiCpu className="text-violet-300" size={20} />
                   AI API Key &amp; Model
                 </h2>
-                <p className="mt-1 max-w-2xl text-sm text-slate-600">
+                <p className="mt-1 max-w-2xl text-sm text-slate-300">
                   Powers the AI business assistant on the server and the purchase scanner.
                   The assistant key is encrypted before it is stored by the ERP.
                 </p>
@@ -2676,7 +2781,7 @@ export function SettingsPage() {
                   type="button"
                   onClick={testAiConnection}
                   disabled={aiTesting || !aiConfig.apiKey.trim()}
-                  className="inline-flex items-center gap-2 rounded-xl border border-violet-200 bg-white px-4 py-2 text-sm font-medium text-violet-700 hover:bg-violet-50 disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl border border-violet-400/50 bg-white/10 px-4 py-2 text-sm font-medium text-white hover:bg-white/20 disabled:opacity-60"
                 >
                   {aiTesting ? (
                     <FiLoader className="animate-spin" size={15} />
@@ -2690,7 +2795,7 @@ export function SettingsPage() {
                   <button
                     type="button"
                     onClick={saveAiConfig}
-                    className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-sm font-medium text-white hover:bg-violet-700"
+                    className="inline-flex items-center gap-2 rounded-xl bg-violet-500 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-400"
                   >
                     <FiSave size={15} />
                     Save AI settings
@@ -2806,7 +2911,7 @@ export function SettingsPage() {
               </div>
               <div>
                 {aiServerConfigured
-                  ? `Active Model: ${aiConfig.selectedModel || 'gemini-3.5-flash'}${aiMaskedKey ? ` · Stored Key: ${aiMaskedKey}` : ''}. All assistant chat, voice agent, and insights load directly from database settings.`
+                  ? `Active Model: ${aiConfig.selectedModel || 'gemini-3-flash-preview'}${aiMaskedKey ? ` · Stored Key: ${aiMaskedKey}` : ''}. All assistant chat, voice agent, and insights load directly from database settings.`
                   : 'Enter a Gemini key, pick a model, test the connection, and save directly to the database.'}
               </div>
             </div>
@@ -2891,23 +2996,23 @@ export function SettingsPage() {
       {/* API + MCP TAB */}
       {activeTab === 'api' && (
         <div className="space-y-6">
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-200 bg-gradient-to-r from-blue-50 to-indigo-50 px-6 py-4">
-              <h2 className="flex items-center gap-2 font-semibold text-slate-800">
-                <FiServer className="text-blue-600" />
-                API Base URL
+          <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center gap-2 bg-slate-950 px-6 py-4">
+              <FiServer className="text-emerald-300" size={18} />
+              <h2 className="text-sm font-semibold text-white">
+                API Base URL &amp; Endpoints
               </h2>
             </div>
 
             <div className="px-6 py-4">
               <div className="flex items-center gap-2">
-                <code className="flex-1 break-all rounded-lg bg-slate-100 px-3 py-3 text-sm font-mono">
+                <code className="flex-1 break-all rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                   {fullApiUrl}
                 </code>
                 <button
                   type="button"
                   onClick={() => void copyToClipboard('api-url', fullApiUrl)}
-                  className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100"
+                  className="rounded-xl border border-slate-200 bg-white p-2.5 text-slate-600 shadow-sm transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
                   title="Copy API URL"
                 >
                   {copiedKey === 'api-url' ? (
@@ -2920,27 +3025,26 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm">
-            <div className="border-b border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-teal-50 px-6 py-5">
+          <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="bg-slate-950 px-6 py-5">
               <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
                 <div>
-                  <div className="mb-2 flex items-center gap-2">
-                    <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
-                      <FiKey size={20} />
+                  <div className="mb-1 flex items-center gap-2">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+                      <FiKey size={18} />
                     </span>
                     <div>
-                      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-600">
+                      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">
                         Model Context Protocol
                       </p>
-                      <h2 className="text-xl font-bold text-slate-800">
+                      <h2 className="text-xl font-bold text-white">
                         NixaERP MCP Access
                       </h2>
                     </div>
                   </div>
 
-                  <p className="max-w-3xl text-sm text-slate-600">
-                    Create dedicated read-only MCP credentials for ChatGPT and other MCP
-                    clients.
+                  <p className="max-w-3xl text-xs text-slate-300">
+                    Create dedicated read-only MCP credentials for ChatGPT, Claude and other MCP clients.
                   </p>
                 </div>
 
@@ -2948,12 +3052,12 @@ export function SettingsPage() {
                   type="button"
                   onClick={() => void checkMcpStatus()}
                   disabled={mcpStatusLoading}
-                  className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-300 disabled:opacity-60"
                 >
                   {mcpStatusLoading ? (
-                    <FiLoader className="animate-spin" size={15} />
+                    <FiLoader className="animate-spin" size={14} />
                   ) : (
-                    <FiRefreshCw size={15} />
+                    <FiRefreshCw size={14} />
                   )}
                   Test MCP API
                 </button>
@@ -3242,17 +3346,17 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-200 bg-gradient-to-r from-purple-50 to-pink-50 px-6 py-4">
-              <h2 className="flex items-center gap-2 font-semibold text-slate-800">
-                <FiShield className="text-purple-600" />
-                ERP Authentication
+          <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center gap-2 bg-slate-950 px-6 py-4">
+              <FiShield className="text-purple-400" size={18} />
+              <h2 className="text-sm font-semibold text-white">
+                ERP Authentication Credential
               </h2>
             </div>
 
             <div className="space-y-3 px-6 py-4">
               <div className="flex items-center gap-2">
-                <code className="min-w-0 flex-1 break-all rounded-lg bg-slate-100 px-3 py-3 text-sm font-mono">
+                <code className="min-w-0 flex-1 break-all rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                   {!authToken
                     ? 'No ERP token found in storage'
                     : showAuthToken
@@ -3297,46 +3401,46 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-            <div className="border-b border-slate-200 bg-gradient-to-r from-amber-50 to-orange-50 px-6 py-4">
-              <h2 className="flex items-center gap-2 font-semibold text-slate-800">
-                <FiGlobe className="text-amber-600" />
-                Quick Links
+          <div className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center gap-2 bg-slate-950 px-6 py-4">
+              <FiGlobe className="text-amber-400" size={18} />
+              <h2 className="text-sm font-semibold text-white">
+                API Diagnostics &amp; Quick Links
               </h2>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 px-6 py-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 p-6 sm:grid-cols-2">
               <a
                 href={`${fullApiUrl}/status`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-2 rounded-lg border border-slate-200 p-3 text-sm transition hover:bg-slate-50"
+                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
-                <FiDatabase className="text-blue-500" />
-                API Status
-                <FiExternalLink className="ml-auto" size={14} />
+                <FiDatabase className="text-blue-500" size={16} />
+                API Status Endpoint
+                <FiExternalLink className="ml-auto text-slate-400" size={14} />
               </a>
 
               <a
                 href={`${fullApiUrl}/mcp/status`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-2 rounded-lg border border-slate-200 p-3 text-sm transition hover:bg-slate-50"
+                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
-                <FiKey className="text-emerald-500" />
-                MCP Status
-                <FiExternalLink className="ml-auto" size={14} />
+                <FiKey className="text-emerald-500" size={16} />
+                MCP Status Endpoint
+                <FiExternalLink className="ml-auto text-slate-400" size={14} />
               </a>
 
               <a
                 href={`${fullApiUrl}/settings/quickstart`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-2 rounded-lg border border-slate-200 p-3 text-sm transition hover:bg-slate-50"
+                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
-                <FiCode className="text-violet-500" />
-                Quickstart Guide
-                <FiExternalLink className="ml-auto" size={14} />
+                <FiCode className="text-violet-500" size={16} />
+                API Quickstart Guide
+                <FiExternalLink className="ml-auto text-slate-400" size={14} />
               </a>
 
               <button
@@ -3344,14 +3448,14 @@ export function SettingsPage() {
                 onClick={() =>
                   void copyToClipboard('mcp-context-url', `${fullApiUrl}/mcp/context`)
                 }
-                className="flex items-center gap-2 rounded-lg border border-slate-200 p-3 text-left text-sm transition hover:bg-slate-50"
+                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-left text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
-                <FiLink className="text-blue-500" />
+                <FiLink className="text-blue-500" size={16} />
                 Copy MCP Context URL
                 {copiedKey === 'mcp-context-url' ? (
                   <FiCheck className="ml-auto text-emerald-500" size={14} />
                 ) : (
-                  <FiCopy className="ml-auto" size={14} />
+                  <FiCopy className="ml-auto text-slate-400" size={14} />
                 )}
               </button>
             </div>
@@ -3396,24 +3500,38 @@ export function SettingsPage() {
         </div>
       )}
 
+      {activeTab === 'whatsapp' && (
+        <WhatsAppIntegrationSettings />
+      )}
+
+      {activeTab === 'sms' && (
+        <Fast2SmsSettings />
+      )}
+
       {/* ADD SETTING MODAL */}
       {showAddModal && canCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xl font-semibold">Add Setting</h2>
-              <button
-                type="button"
-                onClick={() => setShowAddModal(false)}
-                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"
-              >
-                <FiX size={18} />
-              </button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-white shadow-2xl dark:bg-slate-900">
+            {/* Modal header */}
+            <div className="rounded-t-3xl bg-slate-950 px-6 py-5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">New Configuration</p>
+                  <h2 className="mt-0.5 text-lg font-bold text-white">Add Setting</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="rounded-xl p-2 text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <FiX size={18} />
+                </button>
+              </div>
             </div>
 
-            <div className="mt-4 space-y-4">
+            <div className="space-y-4 p-6">
               <div>
-                <label className="mb-1 block text-sm font-medium">Key *</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Key *</label>
                 <input
                   type="text"
                   value={newSetting.key}
@@ -3422,30 +3540,30 @@ export function SettingsPage() {
                   }
                   maxLength={100}
                   placeholder="maintenance_mode"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-sm font-medium">Value</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Value</label>
                 <input
                   type="text"
                   value={newSetting.value}
                   onChange={(event) =>
                     setNewSetting((previous) => ({ ...previous, value: event.target.value }))
                   }
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-sm font-medium">Group</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Group</label>
                 <select
                   value={newSetting.group}
                   onChange={(event) =>
                     setNewSetting((previous) => ({ ...previous, group: event.target.value }))
                   }
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 >
                   {Object.keys(GROUP_META).map((group) => (
                     <option key={group} value={group}>
@@ -3457,7 +3575,7 @@ export function SettingsPage() {
               </div>
 
               <div>
-                <label className="mb-1 block text-sm font-medium">Description</label>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">Description</label>
                 <input
                   type="text"
                   value={newSetting.description}
@@ -3467,11 +3585,11 @@ export function SettingsPage() {
                       description: event.target.value,
                     }))
                   }
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-emerald-400 focus:ring-2 focus:ring-emerald-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
-              <label className="flex items-center gap-2">
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800">
                 <input
                   type="checkbox"
                   checked={newSetting.is_public}
@@ -3481,17 +3599,20 @@ export function SettingsPage() {
                       is_public: event.target.checked,
                     }))
                   }
-                  className="rounded"
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                 />
-                <span className="text-sm">Public setting</span>
+                <div>
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">Public setting</span>
+                  <p className="text-[11px] text-slate-500">Exposed to unauthenticated API callers</p>
+                </div>
               </label>
             </div>
 
-            <div className="mt-6 flex justify-end gap-2">
+            <div className="flex justify-end gap-2 border-t border-slate-100 px-6 py-4 dark:border-slate-800">
               <button
                 type="button"
                 onClick={() => setShowAddModal(false)}
-                className="rounded-lg border border-slate-300 px-4 py-2 text-slate-600 hover:bg-slate-50"
+                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
@@ -3500,10 +3621,10 @@ export function SettingsPage() {
                 type="button"
                 onClick={() => void createSetting()}
                 disabled={saving.new}
-                className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:opacity-60"
+                className="flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2 text-sm font-semibold text-white hover:bg-slate-700 disabled:opacity-60"
               >
                 {saving.new && <FiRefreshCw className="animate-spin" size={14} />}
-                Create
+                Create Setting
               </button>
             </div>
           </div>

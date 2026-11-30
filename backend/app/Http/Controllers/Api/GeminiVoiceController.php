@@ -196,48 +196,17 @@ class GeminiVoiceController extends Controller
                 ], 503);
             }
 
+            // Construct the direct Google Gemini Live WebSocket URL with active API key
+            $googleLiveWsBase = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+            $directWsUrl = $googleLiveWsBase . '?key=' . urlencode($apiKey);
+            $authType = 'key';
+            $tokenName = $apiKey;
             $expireTime = now()->addMinutes(30)->toIso8601String();
-            $newSessionExpireTime = now()->addMinutes(2)->toIso8601String();
 
-            $tokenName = null;
-            $authType = 'ephemeral';
-
-            $verifySsl = filter_var(env('GEMINI_VERIFY_SSL', true), FILTER_VALIDATE_BOOLEAN);
-
-            try {
-                // Request ephemeral token from Gemini with resilience
-                $httpReq = Http::timeout(6)->withHeaders([
-                    'Content-Type'   => 'application/json',
-                    'x-goog-api-key' => $apiKey,
-                ]);
-                if (!$verifySsl) {
-                    $httpReq = $httpReq->withoutVerifying();
-                }
-
-                $response = $httpReq->post('https://generativelanguage.googleapis.com/v1beta/auth_tokens', [
-                    'uses'                 => 10,
-                    'expireTime'           => $expireTime,
-                    'newSessionExpireTime' => $newSessionExpireTime,
-                ]);
-
-                if ($response->successful()) {
-                    $data = $response->json();
-                    $tokenName = $data['name'] ?? null;
-                }
-            } catch (\Throwable $tokenEx) {
-                Log::info('Ephemeral token endpoint skipped or failed: ' . $tokenEx->getMessage());
-            }
-
-            // Fallback: If AI Studio API key doesn't support ephemeral token endpoint or call failed,
-            // pass apiKey directly with auth_type: 'key' so client connects via ?key=
-            if (!$tokenName && !empty($apiKey)) {
-                $tokenName = $apiKey;
-                $authType = 'key';
-            }
-
+            // Optional local relay URL if a bridge is configured
             $livePort = env('GEMINI_LIVE_PORT', 8008);
             $host = $request->getHost() ?: '127.0.0.1';
-            $wsUrl = "ws://{$host}:{$livePort}";
+            $relayWsUrl = "ws://{$host}:{$livePort}";
 
             // Pre-build live ERP business context summary for the session
             $context = $this->buildErpContext('sales purchases inventory cash profit');
@@ -246,7 +215,9 @@ class GeminiVoiceController extends Controller
                 'success' => true,
                 'token' => $tokenName,
                 'auth_type' => $authType,
-                'ws_url' => $wsUrl,
+                'ws_url' => $directWsUrl,
+                'direct_ws_url' => $directWsUrl,
+                'relay_ws_url' => $relayWsUrl,
                 'model' => 'models/gemini-3.8-live',
                 'context' => $context,
                 'expires_at' => $expireTime,
@@ -309,7 +280,7 @@ class GeminiVoiceController extends Controller
             return $provider->config['model'];
         }
 
-        return config('services.gemini.model', env('GEMINI_MODEL', 'gemini-3.5-flash'));
+        return config('services.gemini.model', env('GEMINI_MODEL', 'gemini-2.5-flash'));
     }
 
     /**
@@ -323,14 +294,13 @@ class GeminiVoiceController extends Controller
             throw new \Exception('Gemini API key is not configured in database. Please open Settings → AI tab and save your Gemini API key.');
         }
 
-        $primaryModel = $this->getModel() ?: 'gemini-3.5-flash-lite';
+        $primaryModel = \App\Services\GeminiProvider::sanitizeModel($this->getModel());
         $modelsToTry = array_unique(array_filter([
             $primaryModel,
-            'gemini-3.5-flash-lite',
-            'gemini-flash-latest',
             'gemini-2.5-flash',
-            'gemini-flash-lite-latest',
-            'gemini-3.5-flash',
+            'gemini-2.0-flash',
+            'gemini-1.5-flash',
+            'gemini-flash-latest',
         ]));
 
         // Build contents array with history

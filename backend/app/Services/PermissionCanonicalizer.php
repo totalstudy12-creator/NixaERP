@@ -770,6 +770,110 @@ class PermissionCanonicalizer
         ],
 
         // ==========================================
+        // 7. SUPPORT TICKETS & SERVICE DESK
+        // ==========================================
+        'support_tickets.view' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'View Support Tickets',
+            'description' => 'Browse and inspect assigned or department support tickets',
+        ],
+        'support_tickets.view_all' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'View All Company Support Tickets',
+            'description' => 'View all tickets across all agents, departments, and customers',
+        ],
+        'support_tickets.create' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Create Support Ticket',
+            'description' => 'Create new support tickets from ERP, CRM, or customer channels',
+        ],
+        'support_tickets.update' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Update Support Ticket',
+            'description' => 'Modify ticket details, subject, category, and due dates',
+        ],
+        'support_tickets.delete' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Delete / Archive Support Ticket',
+            'description' => 'Delete or archive support tickets',
+        ],
+        'support_tickets.assign' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Assign Support Ticket',
+            'description' => 'Assign unassigned tickets to staff members',
+        ],
+        'support_tickets.reassign' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Reassign Support Ticket',
+            'description' => 'Reassign active tickets to another agent or department',
+        ],
+        'support_tickets.change_priority' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Change Ticket Priority',
+            'description' => 'Escalate or change ticket priority level and recalculate SLA',
+        ],
+        'support_tickets.change_status' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Change Ticket Status',
+            'description' => 'Transition ticket status across lifecycle stages',
+        ],
+        'support_tickets.comment' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Post Public Reply',
+            'description' => 'Post public replies visible to customers and support staff',
+        ],
+        'support_tickets.internal_note' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Post Internal Note',
+            'description' => 'Post private staff-only notes on support tickets',
+        ],
+        'support_tickets.view_internal_notes' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'View Internal Notes',
+            'description' => 'Inspect confidential internal staff notes on tickets',
+        ],
+        'support_tickets.manage_attachments' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Manage Attachments',
+            'description' => 'Upload and manage files attached to support tickets',
+        ],
+        'support_tickets.download_attachments' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Download Attachments',
+            'description' => 'Download protected attachment files from tickets',
+        ],
+        'support_tickets.resolve' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Resolve Support Ticket',
+            'description' => 'Mark support tickets as resolved with resolution details',
+        ],
+        'support_tickets.reopen' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Reopen Support Ticket',
+            'description' => 'Reopen previously resolved or closed tickets',
+        ],
+        'support_tickets.close' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Close Support Ticket',
+            'description' => 'Permanently close resolved support tickets',
+        ],
+        'support_tickets.manage_sla' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Manage Ticket SLA',
+            'description' => 'Configure and override SLA targets and response times',
+        ],
+        'support_tickets.view_analytics' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'View Ticket Analytics',
+            'description' => 'Access service desk KPI metrics, response times, and resolution rates',
+        ],
+        'support_tickets.export' => [
+            'group'       => 'Support Tickets',
+            'label'       => 'Export Support Tickets',
+            'description' => 'Export support ticket records and metrics to CSV',
+        ],
+
+        // ==========================================
         // 8. FINANCE & ACCOUNTING
         // ==========================================
         'income_expenses.view' => [
@@ -1048,6 +1152,57 @@ class PermissionCanonicalizer
             'label'       => 'Manage Notifications',
             'description' => 'Configure automated alert rules, SMS, and WhatsApp triggers',
         ],
+        // ==========================================
+        // WHATSAPP (WUAPI) INTEGRATION PERMISSIONS
+        // ==========================================
+        'whatsapp.view' => [
+            'group'       => 'WhatsApp',
+            'label'       => 'View WhatsApp Outbox',
+            'description' => 'View WhatsApp dashboard, message outbox, and delivery statuses',
+        ],
+        'whatsapp.manage_settings' => [
+            'group'       => 'WhatsApp',
+            'label'       => 'Manage WhatsApp Settings',
+            'description' => 'Configure Wuapi credentials, automation rules, and connected accounts',
+        ],
+        'whatsapp.send_invoice' => [
+            'group'       => 'WhatsApp',
+            'label'       => 'Send Invoices via WhatsApp',
+            'description' => 'Dispatch tax invoices and PDF documents to customers via WhatsApp',
+        ],
+        'whatsapp.send_ledger' => [
+            'group'       => 'WhatsApp',
+            'label'       => 'Send Ledgers via WhatsApp',
+            'description' => 'Dispatch statement of accounts and ledger PDFs via WhatsApp',
+        ],
+        'whatsapp.send_receipt' => [
+            'group'       => 'WhatsApp',
+            'label'       => 'Send Receipts via WhatsApp',
+            'description' => 'Dispatch payment receipts and acknowledgments via WhatsApp',
+        ],
+        'whatsapp.send_reminder' => [
+            'group'       => 'WhatsApp',
+            'label'       => 'Send Reminders via WhatsApp',
+            'description' => 'Dispatch payment due and outstanding balance reminders via WhatsApp',
+        ],
+        // ==========================================
+        // FAST2SMS INTEGRATION PERMISSIONS
+        // ==========================================
+        'sms.view' => [
+            'group'       => 'SMS Gateway',
+            'label'       => 'View SMS Gateway',
+            'description' => 'View Fast2SMS wallet balance, message outbox, and delivery statuses',
+        ],
+        'sms.manage_settings' => [
+            'group'       => 'SMS Gateway',
+            'label'       => 'Manage SMS Settings',
+            'description' => 'Configure Fast2SMS API key, routes, sender ID, and custom templates',
+        ],
+        'sms.send' => [
+            'group'       => 'SMS Gateway',
+            'label'       => 'Send SMS Notifications',
+            'description' => 'Dispatch live SMS for invoices, receipts, payment reminders, and test messages',
+        ],
         'marketing.view' => [
             'group'       => 'Marketing',
             'label'       => 'View Marketing',
@@ -1300,6 +1455,49 @@ class PermissionCanonicalizer
             'label'       => 'Company Scope (All Branches)',
             'description' => 'Operate across all branches within assigned company',
         ],
+
+        // ==========================================
+        // DASHBOARD & ANALYTICS
+        // ==========================================
+        'dashboard.view' => [
+            'group'       => 'Dashboard',
+            'label'       => 'View Dashboard & Analytics',
+            'description' => 'Access system dashboard analytics, KPI widgets, and regional sales heatmaps',
+        ],
+
+        // ==========================================
+        // AI DEMAND INTELLIGENCE & FORECASTING
+        // ==========================================
+        'demand_intelligence.view' => [
+            'group'       => 'Demand Intelligence',
+            'label'       => 'View Demand Intelligence',
+            'description' => 'Access AI demand forecasting, customer buying predictions, and replenishment intelligence',
+        ],
+        'demand_intelligence.forecast.view' => [
+            'group'       => 'Demand Intelligence',
+            'label'       => 'View Product Forecasts',
+            'description' => 'View product demand forecasts, statistical trends, and seasonal predictions',
+        ],
+        'demand_intelligence.customer.view' => [
+            'group'       => 'Demand Intelligence',
+            'label'       => 'View Customer Predictions',
+            'description' => 'Access customer purchase interval predictions, churn risk, and likely products',
+        ],
+        'demand_intelligence.inventory.view' => [
+            'group'       => 'Demand Intelligence',
+            'label'       => 'View Reorder Recommendations',
+            'description' => 'View smart inventory replenishment points, stockout risks, and dead stock analysis',
+        ],
+        'demand_intelligence.reorder.manage' => [
+            'group'       => 'Demand Intelligence',
+            'label'       => 'Manage Reorders & Draft POs',
+            'description' => 'Approve inventory replenishment recommendations and generate draft purchase orders',
+        ],
+        'demand_intelligence.settings.manage' => [
+            'group'       => 'Demand Intelligence',
+            'label'       => 'Manage Demand Settings',
+            'description' => 'Configure forecasting parameters, lead time defaults, and seasonal festival calendars',
+        ],
     ];
 
     /**
@@ -1308,6 +1506,44 @@ class PermissionCanonicalizer
      * records resolve seamlessly without breaking any existing assignment.
      */
     private static array $aliasMap = [
+        // --- Demand Intelligence ---
+        'demand_intelligence:view'              => 'demand_intelligence.view',
+        'view demand intelligence'              => 'demand_intelligence.view',
+        'demand_intelligence.forecast:view'     => 'demand_intelligence.forecast.view',
+        'view product forecasts'                => 'demand_intelligence.forecast.view',
+        'demand_intelligence.customer:view'     => 'demand_intelligence.customer.view',
+        'view customer predictions'             => 'demand_intelligence.customer.view',
+        'demand_intelligence.inventory:view'    => 'demand_intelligence.inventory.view',
+        'view reorder recommendations'          => 'demand_intelligence.inventory.view',
+        'demand_intelligence.reorder:manage'    => 'demand_intelligence.reorder.manage',
+        'manage reorders'                       => 'demand_intelligence.reorder.manage',
+
+        // --- Dashboard & Analytics ---
+        'view dashboard'                        => 'dashboard.view',
+        'dashboard:view'                        => 'dashboard.view',
+        'dashboard.view'                        => 'dashboard.view',
+        'view dashboard analytics'              => 'dashboard.view',
+        'view dashboard district sales'         => 'dashboard.view',
+        'view dashboard payment summary'        => 'dashboard.view',
+        'view dashboard inventory summary'      => 'dashboard.view',
+        'view dashboard invoice count summary'  => 'dashboard.view',
+        'view dashboard invoice amount summary' => 'dashboard.view',
+        'view dashboard business health'        => 'dashboard.view',
+        'view dashboard forecast'               => 'dashboard.view',
+        'view dashboard risks'                  => 'dashboard.view',
+        'view dashboard anomalies'              => 'dashboard.view',
+        'view dashboard rankings'               => 'dashboard.view',
+        'view dashboard hero product'           => 'dashboard.view',
+        'view dashboard hero customer'          => 'dashboard.view',
+        'view new vs existing customer sales'   => 'dashboard.view',
+        'view dashboard profit'                 => 'dashboard.view',
+        'view dashboard profit summary'         => 'dashboard.view',
+        'view dashboard low stock'              => 'dashboard.view',
+        'view dashboard top customers'          => 'dashboard.view',
+        'view dashboard top vendors'            => 'dashboard.view',
+        'view dashboard purchase due'           => 'dashboard.view',
+        'view dashboard login activity'         => 'dashboard.view',
+
         // --- Warehouses & WMS ---
         'view warehouses'               => 'wms.warehouses.view',
         'warehouses.view'               => 'wms.warehouses.view',
@@ -1507,6 +1743,20 @@ class PermissionCanonicalizer
         'delete contacts'               => 'contacts.delete',
         'view opportunities'            => 'opportunities.view',
         'view campaigns'                => 'campaigns.view',
+
+        // --- Support Tickets ---
+        'view tickets'                  => 'support_tickets.view',
+        'view support tickets'          => 'support_tickets.view',
+        'create tickets'                => 'support_tickets.create',
+        'create support tickets'        => 'support_tickets.create',
+        'edit tickets'                  => 'support_tickets.update',
+        'edit support tickets'          => 'support_tickets.update',
+        'delete tickets'                => 'support_tickets.delete',
+        'delete support tickets'        => 'support_tickets.delete',
+        'assign tickets'                => 'support_tickets.assign',
+        'resolve tickets'               => 'support_tickets.resolve',
+        'close tickets'                 => 'support_tickets.close',
+        'support_tickets.edit'          => 'support_tickets.update',
 
         // --- Invoices & POS ---
         'view invoices'                 => 'invoices.view',

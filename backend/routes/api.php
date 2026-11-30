@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\ConnectedAppController;
 use App\Http\Controllers\Api\CashDrawerController;
 use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\DemandIntelligenceController;
 use App\Http\Controllers\Api\DealerController;
 use App\Http\Controllers\Api\EmailWebhookController;
 use App\Http\Controllers\Api\EmployeeController;
@@ -65,6 +66,12 @@ use App\Http\Controllers\Api\OpportunityController;
 use App\Http\Controllers\Api\CampaignController;
 use App\Http\Controllers\Api\SecurityFirewallController;
 use App\Http\Controllers\Api\AdminControlCenterController;
+use App\Http\Controllers\Api\Wuapi\WuapiSettingsController;
+use App\Http\Controllers\Api\Wuapi\WuapiMessageController;
+use App\Http\Controllers\Api\Wuapi\WuapiCustomerActionController;
+use App\Http\Controllers\Api\Wuapi\WuapiWebhookController;
+use App\Http\Controllers\Api\Fast2Sms\Fast2SmsController;
+use App\Http\Controllers\Api\SupportTicketController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -141,6 +148,7 @@ Route::post('biometric/device/{device}/enroll-status', [BiometricDeviceControlle
 
 Route::get('/auth/{provider}/callback',                 [SocialAuthController::class, 'callback']);
 Route::post('/webhooks/whatsapp', [WhatsAppWebhookController::class, 'handle'])->middleware('throttle:60,1');
+Route::post('/webhooks/wuapi', [WuapiWebhookController::class, 'handle'])->middleware('throttle:120,1');
 Route::post('/webhooks/twilio/notification-status', [NotificationController::class, 'twilioStatus'])->middleware('throttle:120,1');
 Route::get('marketing/gbp-locations',                   [MarketingController::class, 'gbpLocations']);
 
@@ -190,7 +198,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('rankings',                 [DashboardController::class, 'rankings'])->middleware('permission:view dashboard rankings');
         Route::get('hero-product',             [DashboardController::class, 'heroProduct'])->middleware('permission:view dashboard hero product');
         Route::get('hero-customer',            [DashboardController::class, 'heroCustomer'])->middleware('permission:view dashboard hero customer');
-        Route::get('district-sales',           [DashboardController::class, 'districtSales'])->middleware('permission:view dashboard district sales');
+        Route::get('district-sales',           [DashboardController::class, 'districtSales'])->middleware('permission:view dashboard district sales,dashboard.view,invoices.view');
         Route::get('new-vs-existing-customers',[DashboardController::class, 'newVsExistingCustomers'])->middleware('permission:view new vs existing customer sales');
         Route::get('profit',                   [DashboardController::class, 'profit'])->middleware('permission:view dashboard profit');
         Route::get('profit-summary',           [DashboardController::class, 'profitSummary'])->middleware('permission:view dashboard profit');
@@ -249,6 +257,22 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('payables-aging',         [ReportController::class, 'payablesAging'])->middleware('permission:view purchase reports');
         Route::get('cash-flow',              [ReportController::class, 'cashFlow'])->middleware('permission:view accounting statements');
         Route::get('stock-summary',          [ReportController::class, 'stockSummary'])->middleware('permission:view inventory');
+    });
+
+    /* ---------------------- AI Demand Intelligence --------------------- */
+    Route::prefix('demand-intelligence')->group(function () {
+        Route::get('overview',                  [DemandIntelligenceController::class, 'overview'])->middleware('permission:demand_intelligence.view,dashboard.view');
+        Route::get('forecasts',                 [DemandIntelligenceController::class, 'forecasts'])->middleware('permission:demand_intelligence.forecast.view,demand_intelligence.view');
+        Route::get('customer-predictions',      [DemandIntelligenceController::class, 'customerPredictions'])->middleware('permission:demand_intelligence.customer.view,demand_intelligence.view');
+        Route::get('reorder-recommendations',   [DemandIntelligenceController::class, 'reorderRecommendations'])->middleware('permission:demand_intelligence.inventory.view,demand_intelligence.view');
+        Route::get('stockout-risks',            [DemandIntelligenceController::class, 'stockoutRisks'])->middleware('permission:demand_intelligence.inventory.view,demand_intelligence.view');
+        Route::get('seasonal-forecasts',        [DemandIntelligenceController::class, 'seasonalForecasts'])->middleware('permission:demand_intelligence.forecast.view,demand_intelligence.view');
+        Route::get('slow-moving',               [DemandIntelligenceController::class, 'slowMoving'])->middleware('permission:demand_intelligence.inventory.view,demand_intelligence.view');
+        Route::get('accuracy',                  [DemandIntelligenceController::class, 'accuracy'])->middleware('permission:demand_intelligence.forecast.view,demand_intelligence.view');
+        Route::post('generate',                 [DemandIntelligenceController::class, 'generate'])->middleware('permission:demand_intelligence.reorder.manage,demand_intelligence.settings.manage');
+        Route::post('reorder-recommendations/{id}/approve',   [DemandIntelligenceController::class, 'approveReorder'])->middleware('permission:demand_intelligence.reorder.manage');
+        Route::post('reorder-recommendations/{id}/create-po', [DemandIntelligenceController::class, 'createPurchaseOrder'])->middleware('permission:demand_intelligence.reorder.manage');
+        Route::get('explain/{productId}',       [DemandIntelligenceController::class, 'explain'])->middleware('permission:demand_intelligence.view,dashboard.view');
     });
 
     /* ------------------ Alternative dashboard endpoints ---------------- */
@@ -485,6 +509,25 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/',                    [CampaignController::class, 'store'])->middleware('permission:campaigns.create');
         Route::match(['put', 'patch'], '/{campaign}', [CampaignController::class, 'update'])->middleware('permission:campaigns.update');
         Route::delete('/{campaign}',        [CampaignController::class, 'destroy'])->middleware('permission:campaigns.delete');
+    });
+
+    /* -------------------------- Support Tickets ------------------------- */
+    Route::get('support-tickets/stats',                            [SupportTicketController::class, 'stats'])->middleware('permission:support_tickets.view');
+    Route::post('support-tickets/convert-whatsapp',                [SupportTicketController::class, 'convertWhatsApp'])->middleware('permission:support_tickets.create');
+    Route::get('support-tickets/attachments/{attachment}/download', [SupportTicketController::class, 'downloadAttachment'])->middleware('permission:support_tickets.download_attachments,support_tickets.view');
+    Route::prefix('support-tickets')->group(function () {
+        Route::get('/',                           [SupportTicketController::class, 'index'])->middleware('permission:support_tickets.view');
+        Route::post('/',                          [SupportTicketController::class, 'store'])->middleware('permission:support_tickets.create');
+        Route::get('/{ticket}',                   [SupportTicketController::class, 'show'])->middleware('permission:support_tickets.view');
+        Route::match(['put', 'patch'], '/{ticket}', [SupportTicketController::class, 'update'])->middleware('permission:support_tickets.update');
+        Route::delete('/{ticket}',                [SupportTicketController::class, 'destroy'])->middleware('permission:support_tickets.delete');
+        Route::post('/{ticket}/assign',           [SupportTicketController::class, 'assign'])->middleware('permission:support_tickets.assign,support_tickets.reassign');
+        Route::post('/{ticket}/status',           [SupportTicketController::class, 'status'])->middleware('permission:support_tickets.change_status');
+        Route::post('/{ticket}/resolve',          [SupportTicketController::class, 'resolve'])->middleware('permission:support_tickets.resolve');
+        Route::post('/{ticket}/reopen',           [SupportTicketController::class, 'reopen'])->middleware('permission:support_tickets.reopen');
+        Route::post('/{ticket}/close',            [SupportTicketController::class, 'close'])->middleware('permission:support_tickets.close');
+        Route::post('/{ticket}/messages',         [SupportTicketController::class, 'addMessage'])->middleware('permission:support_tickets.comment');
+        Route::post('/{ticket}/attachments',      [SupportTicketController::class, 'uploadAttachment'])->middleware('permission:support_tickets.manage_attachments');
     });
 
     /* ---------------------------- Invoices ----------------------------- */
@@ -1107,5 +1150,49 @@ Route::middleware('auth:sanctum')->group(function () {
         // Reports
         Route::get('reports',                   [DeliveryController::class, 'reports'])->middleware('permission:delivery.reports.view');
         Route::get('reports/export',            [DeliveryController::class, 'exportReport'])->middleware('permission:delivery.reports.export');
+    });
+
+    /* -------------------------- Wuapi WhatsApp Integration -------------------------- */
+    Route::prefix('whatsapp')->group(function () {
+        // Settings & Account Management
+        Route::get('settings', [WuapiSettingsController::class, 'getSettings'])->middleware('permission:whatsapp.manage_settings,whatsapp.view');
+        Route::post('settings', [WuapiSettingsController::class, 'saveSettings'])->middleware('permission:whatsapp.manage_settings');
+        Route::post('verify-connection', [WuapiSettingsController::class, 'verifyConnection'])->middleware('permission:whatsapp.manage_settings');
+        Route::get('accounts', [WuapiSettingsController::class, 'listAccounts'])->middleware('permission:whatsapp.view');
+        Route::post('accounts/sync', [WuapiSettingsController::class, 'syncAccounts'])->middleware('permission:whatsapp.manage_settings');
+        Route::post('accounts', [WuapiSettingsController::class, 'createAccount'])->middleware('permission:whatsapp.manage_settings');
+        Route::get('accounts/{account}/status', [WuapiSettingsController::class, 'getAccountStatus'])->middleware('permission:whatsapp.view');
+        Route::post('accounts/{account}/pair', [WuapiSettingsController::class, 'requestPairingCode'])->middleware('permission:whatsapp.manage_settings');
+        Route::post('accounts/{account}/reconnect', [WuapiSettingsController::class, 'reconnectAccount'])->middleware('permission:whatsapp.manage_settings');
+        Route::post('accounts/{account}/disconnect', [WuapiSettingsController::class, 'disconnectAccount'])->middleware('permission:whatsapp.manage_settings');
+        Route::post('accounts/{account}/default', [WuapiSettingsController::class, 'setDefaultAccount'])->middleware('permission:whatsapp.manage_settings');
+        Route::delete('accounts/{account}', [WuapiSettingsController::class, 'deleteAccount'])->middleware('permission:whatsapp.manage_settings');
+
+        // Message Outbox & Delivery Tracking
+        Route::get('messages', [WuapiMessageController::class, 'index'])->middleware('permission:whatsapp.view');
+        Route::get('messages/stats', [WuapiMessageController::class, 'stats'])->middleware('permission:whatsapp.view');
+        Route::post('messages/send', [WuapiMessageController::class, 'sendManual'])->middleware('permission:whatsapp.view');
+        Route::post('messages/{message}/retry', [WuapiMessageController::class, 'retry'])->middleware('permission:whatsapp.view');
+
+        // Business Actions & Document Dispatches
+        Route::post('invoices/{invoice}/send', [WuapiCustomerActionController::class, 'sendInvoice'])->middleware('permission:whatsapp.send_invoice');
+        Route::post('customers/{customer}/send-ledger', [WuapiCustomerActionController::class, 'sendLedger'])->middleware('permission:whatsapp.send_ledger');
+        Route::post('payments/{payment}/send-receipt', [WuapiCustomerActionController::class, 'sendReceipt'])->middleware('permission:whatsapp.send_receipt');
+        Route::post('customers/{customer}/send-reminder', [WuapiCustomerActionController::class, 'sendReminder'])->middleware('permission:whatsapp.send_reminder');
+        Route::post('customers/{customer}/consent', [WuapiCustomerActionController::class, 'updateConsent'])->middleware('permission:customers.manage,whatsapp.manage_settings');
+        Route::post('admin-summary/broadcast', [WuapiCustomerActionController::class, 'broadcastAdminSummary'])->middleware('permission:whatsapp.manage_settings');
+    });
+
+    /* -------------------------- Fast2SMS Gateway Integration -------------------------- */
+    Route::prefix('fast2sms')->group(function () {
+        Route::get('settings', [Fast2SmsController::class, 'getSettings'])->middleware('permission:sms.manage_settings,sms.view,settings.view');
+        Route::post('settings', [Fast2SmsController::class, 'saveSettings'])->middleware('permission:sms.manage_settings,settings.update');
+        Route::get('wallet', [Fast2SmsController::class, 'getWallet'])->middleware('permission:sms.view,settings.view');
+        Route::post('send-test', [Fast2SmsController::class, 'sendTest'])->middleware('permission:sms.send,sms.manage_settings,settings.update');
+        Route::get('templates', [Fast2SmsController::class, 'getTemplates'])->middleware('permission:sms.view,settings.view');
+        Route::put('templates', [Fast2SmsController::class, 'updateTemplates'])->middleware('permission:sms.manage_settings,settings.update');
+        Route::get('logs', [Fast2SmsController::class, 'getLogs'])->middleware('permission:sms.view,settings.view');
+        Route::post('invoices/{invoice}/send', [Fast2SmsController::class, 'sendInvoice'])->middleware('permission:sms.send,invoices.view');
+        Route::post('customers/{customer}/send-reminder', [Fast2SmsController::class, 'sendReminder'])->middleware('permission:sms.send,customers.view');
     });
 });

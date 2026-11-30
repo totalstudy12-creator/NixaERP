@@ -20,7 +20,16 @@ class NotificationDeliveryService
         $mailReady = ! in_array($mailer, ['log', 'array'], true)
             && filled(config('mail.from.address'))
             && ! str_ends_with((string) config('mail.from.address'), '@example.com');
+        $fast2SmsClient = app(\App\Services\Fast2Sms\Fast2SmsClient::class);
+        $fast2SmsConfigured = $fast2SmsClient->isConfigured();
         $twilioReady = filled(config('services.twilio.sid')) && filled(config('services.twilio.auth_token'));
+        $smsConfigured = $fast2SmsConfigured || ($twilioReady && filled(config('services.twilio.sms_from')));
+        $smsReady = $smsConfigured && filled($user->phone);
+        $smsDetail = $fast2SmsConfigured
+            ? ($user->phone ? 'Fast2SMS Gateway configured and ready.' : 'Add a mobile number to your profile to receive SMS alerts.')
+            : ($twilioReady && filled(config('services.twilio.sms_from'))
+                ? ($user->phone ? 'Twilio SMS is configured.' : 'Add a phone number to your profile.')
+                : 'Configure Fast2SMS API key in Settings or Twilio account credentials.');
         $vapidReady = filled(config('services.webpush.public_key')) && filled(config('services.webpush.private_key'));
         $whatsappConfigured = (bool) config('services.whatsapp_web_js.enabled', true)
             && filled(config('services.whatsapp_web_js.service_url'))
@@ -37,9 +46,10 @@ class NotificationDeliveryService
                 'detail' => $mailReady ? ($user->email ? 'SMTP mailer is configured.' : 'Add an email address to your profile.') : 'Configure a non-log MAIL_MAILER and MAIL_FROM_ADDRESS.',
             ],
             'sms' => [
-                'configured' => $twilioReady && filled(config('services.twilio.sms_from')),
-                'ready' => $twilioReady && filled(config('services.twilio.sms_from')) && filled($user->phone),
-                'detail' => ! $twilioReady || ! filled(config('services.twilio.sms_from')) ? 'Configure Twilio account credentials and TWILIO_SMS_FROM.' : ($user->phone ? 'Twilio SMS is configured.' : 'Add a phone number to your profile.'),
+                'configured' => $smsConfigured,
+                'ready' => $smsReady,
+                'provider' => $fast2SmsConfigured ? 'fast2sms' : 'twilio',
+                'detail' => $smsDetail,
             ],
             'whatsapp' => [
                 'configured' => $whatsappConfigured,
@@ -85,7 +95,7 @@ class NotificationDeliveryService
         $data = json_decode((string) $notification->data, true) ?: [];
         $providerMessageId = match ($log->channel) {
             'email' => $this->sendEmail($log->recipient, $data),
-            'sms' => $this->sendTwilio($log->recipient, $data, 'sms'),
+            'sms' => $this->sendSmsDispatch($log->recipient, $data),
             'whatsapp' => $this->sendWhatsAppWebJs($log->recipient, [
                 'message' => (string) ($data['message'] ?? ''),
                 'title' => (string) ($data['title'] ?? 'ERP notification'),
@@ -119,6 +129,23 @@ class NotificationDeliveryService
         });
 
         return null;
+    }
+
+    private function sendSmsDispatch(string $recipient, array $data): string
+    {
+        $fast2SmsClient = app(\App\Services\Fast2Sms\Fast2SmsClient::class);
+        $preferredProvider = \App\Models\Setting::where('key', 'sms_primary_provider')->value('value') ?: 'fast2sms';
+
+        if ($preferredProvider === 'fast2sms' && $fast2SmsClient->isConfigured()) {
+            $message = (string) ($data['message'] ?? $data['body'] ?? '');
+            $res = $fast2SmsClient->sendQuick($recipient, $message);
+            if ($res['success']) {
+                return (string) ($res['request_id'] ?? 'fast2sms:' . now()->timestamp);
+            }
+            throw new RuntimeException('Fast2SMS failed: ' . $res['message']);
+        }
+
+        return $this->sendTwilio($recipient, $data, 'sms');
     }
 
     private function sendTwilio(string $recipient, array $data, string $channel): string

@@ -20,7 +20,9 @@ import {
   FiPhone,
   FiPlus,
   FiPrinter,
+  FiSend,
   FiShare2,
+  FiSmartphone,
   FiTrendingUp,
   FiUser,
 } from 'react-icons/fi';
@@ -2053,6 +2055,65 @@ export function InvoiceDetailPage() {
       showError,
       showSuccess,
     ]);
+
+  const [sendingWuapi, setSendingWuapi] = useState(false);
+
+  const handleSendWuapiWhatsApp = useCallback(async () => {
+    if (!invoice || typeof invoice.id !== 'number') return;
+    setSendingWuapi(true);
+    try {
+      const res = await apiClient.sendInvoiceWhatsApp(invoice.id);
+      if (res.data?.success) {
+        showSuccess(
+          'WhatsApp Dispatched',
+          `Invoice #${invoice.invoice_no} tax invoice PDF delivered via Wuapi WhatsApp.`,
+        );
+        addAppLog({
+          module: 'Invoices',
+          action: 'Wuapi WhatsApp Dispatch',
+          status: 'success',
+          message: `Invoice #${invoice.invoice_no} PDF sent via Wuapi.`,
+        });
+      } else {
+        showError('WhatsApp Failed', res.data?.message || 'Could not dispatch invoice.');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to send WhatsApp document';
+      showError('WhatsApp Error', msg);
+    } finally {
+      setSendingWuapi(false);
+    }
+  }, [invoice, showError, showSuccess]);
+
+  const [sendingFast2Sms, setSendingFast2Sms] = useState(false);
+
+  const handleSendFast2Sms = useCallback(async () => {
+    if (!invoice || typeof invoice.id !== 'number') return;
+    setSendingFast2Sms(true);
+    try {
+      const res: any = await apiClient.sendInvoiceFast2Sms(invoice.id);
+      const data = res?.data ?? res;
+      if (data?.success) {
+        showSuccess(
+          'SMS Dispatched',
+          `Invoice #${invoice.invoice_no} summary delivered via Fast2SMS.`,
+        );
+        addAppLog({
+          module: 'Invoices',
+          action: 'Fast2SMS Dispatch',
+          status: 'success',
+          message: `Invoice #${invoice.invoice_no} SMS delivered to customer.`,
+        });
+      } else {
+        showError('SMS Failed', data?.message || 'Could not dispatch SMS.');
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to send SMS';
+      showError('Fast2SMS Error', msg);
+    } finally {
+      setSendingFast2Sms(false);
+    }
+  }, [invoice, showError, showSuccess]);
 
   /* =========================================================================
    * ESC/POS TEXT ENCODING
@@ -4365,6 +4426,28 @@ export function InvoiceDetailPage() {
               >
                 <FiLink size={16} />
                 Customer Link
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSendWuapiWhatsApp}
+                disabled={sendingWuapi}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium flex items-center gap-2 shadow-sm disabled:opacity-50"
+                title="Send official tax invoice PDF directly to customer WhatsApp via Wuapi"
+              >
+                <FiSend size={16} className={sendingWuapi ? 'animate-spin' : ''} />
+                {sendingWuapi ? 'Sending PDF...' : 'Send WhatsApp PDF'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSendFast2Sms}
+                disabled={sendingFast2Sms}
+                className="px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium flex items-center gap-2 shadow-sm disabled:opacity-50"
+                title="Send invoice confirmation SMS directly to customer via Fast2SMS"
+              >
+                <FiSmartphone size={16} className={sendingFast2Sms ? 'animate-spin' : ''} />
+                {sendingFast2Sms ? 'Sending SMS...' : 'Send SMS'}
               </button>
 
               <button

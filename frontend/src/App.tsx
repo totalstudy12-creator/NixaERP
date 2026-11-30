@@ -45,6 +45,7 @@ const CustomersCRMPage = lazy(() => import('./pages/CustomersCRMPage').then((m) 
 const DealersPage = lazy(() => import('./pages/DealersPage').then((m) => ({ default: m.DealersPage })));
 const SuppliersPage = lazy(() => import('./pages/SuppliersPage').then((m) => ({ default: m.SuppliersPage })));
 const AIAssistantPage = lazy(() => import('./pages/AIAssistantPage').then((m) => ({ default: m.AIAssistantPage })));
+const DemandIntelligencePage = lazy(() => import('./pages/DemandIntelligencePage'));
 const CreateInvoicePage = lazy(() => import('./pages/CreateInvoicePage').then((m) => ({ default: m.CreateInvoicePage })));
 const BankCashPage = lazy(() => import('./pages/BankCashPage').then((m) => ({ default: m.BankCashPage })));
 const CashDrawerPage = lazy(() => import('./pages/CashDrawerPage').then((m) => ({ default: m.CashDrawerPage })));
@@ -69,6 +70,8 @@ const BudgetsPage = lazy(() => import('./pages/OperationsWorkspacePages').then((
 const RecruitmentPage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.RecruitmentPage })));
 const KnowledgeBasePage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.KnowledgeBasePage })));
 const TicketsPage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.TicketsPage })));
+const SupportTicketsPage = lazy(() => import('./pages/SupportTicketsPage').then((m) => ({ default: m.SupportTicketsPage })));
+const SupportTicketDetailPage = lazy(() => import('./pages/SupportTicketDetailPage').then((m) => ({ default: m.SupportTicketDetailPage })));
 const ProjectBoardsPage = lazy(() => import('./pages/OperationsWorkspacePages').then((m) => ({ default: m.ProjectBoardsPage })));
 const CalendarPage = lazy(() => import('./pages/CalendarPage').then((m) => ({ default: m.CalendarPage })));
 const PublicInvoiceViewPage = lazy(() => import('./pages/PublicInvoiceViewPage').then((m) => ({ default: m.PublicInvoiceViewPage })));
@@ -307,6 +310,8 @@ const protectedRoutes: ProtectedRouteDef[] = [
 
   /* CRM / Sales pipeline */
   { path: 'customers-crm', element: <CustomersCRMPage />, permissions: ['view customers'] },
+  { path: 'crm/support-tickets', element: <SupportTicketsPage />, permissions: ['support_tickets.view', 'view tickets', 'view support tickets'] },
+  { path: 'crm/support-tickets/:id', element: <SupportTicketDetailPage />, permissions: ['support_tickets.view', 'view tickets', 'view support tickets'] },
   { path: 'leads', element: <LeadsPage />, permissions: ['view customers'] },
   { path: 'contacts', element: <ContactsPage />, permissions: ['view customers'] },
   { path: 'opportunities', element: <OpportunitiesPage />, permissions: ['view customers'] },
@@ -351,8 +356,33 @@ const protectedRoutes: ProtectedRouteDef[] = [
     permissions: ['marketing.view', 'view marketing dashboard'],
   },
 
-  /* AI */
+  /* AI & Demand Intelligence */
   { path: 'ai-assistant', element: <AIAssistantPage />, permissions: ['view ai assistant insights'] },
+  {
+    path: 'analytics/demand-intelligence',
+    element: <DemandIntelligencePage />,
+    permissions: ['demand_intelligence.view', 'dashboard.view', 'view dashboard'],
+  },
+  {
+    path: 'sales-prediction',
+    element: <DemandIntelligencePage />,
+    permissions: ['demand_intelligence.view', 'dashboard.view', 'view dashboard'],
+  },
+  {
+    path: 'reorder-suggestions',
+    element: <DemandIntelligencePage />,
+    permissions: ['demand_intelligence.view', 'dashboard.view', 'view dashboard'],
+  },
+  {
+    path: 'customer-insights',
+    element: <DemandIntelligencePage />,
+    permissions: ['demand_intelligence.view', 'dashboard.view', 'view dashboard'],
+  },
+  {
+    path: 'inventory-forecasting',
+    element: <DemandIntelligencePage />,
+    permissions: ['demand_intelligence.view', 'dashboard.view', 'view dashboard'],
+  },
 
   /* Admin / Ops */
   { path: 'users', element: <UsersPage />, permissions: ['users.view', 'view users'] },
@@ -415,7 +445,8 @@ const protectedRoutes: ProtectedRouteDef[] = [
 
   /* Company / generic — accessible to any authenticated user */
   { path: 'knowledge-base', element: <KnowledgeBasePage /> },
-  { path: 'tickets', element: <TicketsPage /> },
+  { path: 'tickets', element: <SupportTicketsPage />, permissions: ['support_tickets.view', 'view tickets', 'view support tickets'] },
+  { path: 'tickets/:id', element: <SupportTicketDetailPage />, permissions: ['support_tickets.view', 'view tickets', 'view support tickets'] },
   { path: 'project-boards', element: <ProjectBoardsPage /> },
   { path: 'calendar', element: <CalendarPage /> },
 
@@ -434,10 +465,6 @@ const placeholderRoutes = [
   { path: 'gst-reports', title: 'GST Reports', description: 'Generate GST reports for filing and tax compliance.' },
   { path: 'thermal-printing', title: 'Thermal Printing', description: 'Configure and test thermal printing for invoices and receipts.' },
   { path: 'label-printing', title: 'Label Printing', description: 'Design and print product or shipping labels.' },
-  { path: 'inventory-forecasting', title: 'Inventory Forecasting', description: 'Forecast inventory demand using historical trends.' },
-  { path: 'sales-prediction', title: 'Sales Prediction', description: 'Predict future sales using analytics and seasonal patterns.' },
-  { path: 'reorder-suggestions', title: 'Reorder Suggestions', description: 'Receive reorder suggestions to avoid stockouts.' },
-  { path: 'customer-insights', title: 'Customer Insights', description: 'View customer behavior, retention, and insight reports.' },
   { path: 'dealer-insights', title: 'Dealer Insights', description: 'Analyze dealer trends, performance, and order history.' },
   { path: 'ai-poster-generator', title: 'AI Poster Generator', description: 'Generate marketing posters with AI-powered templates.' },
   { path: 'ai-marketing-content', title: 'AI Marketing Content', description: 'Produce marketing copy and campaigns using AI.' },
