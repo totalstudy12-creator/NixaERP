@@ -506,7 +506,7 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
                   </span>
                   <span className="text-[11px] font-semibold text-slate-200">System Online</span>
                 </div>
-                <p className="mt-0.5 truncate text-[10px] text-slate-400">NixaERP v2.4.0 </p>
+                <p className="mt-0.5 truncate text-[10px] text-slate-400">NixaERP v2.3.1 </p>
               </div>
               <Link
                 to="/ai-assistant"

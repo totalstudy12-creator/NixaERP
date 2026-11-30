@@ -28,28 +28,17 @@ class WuapiSettingsController extends Controller
         $rawKeySetting = Setting::where('key', 'whatsapp_wuapi_api_key')->first();
         $rawSecretSetting = Setting::where('key', 'whatsapp_wuapi_webhook_secret')->first();
 
-        $maskedKey = null;
-        if ($rawKeySetting && !empty($rawKeySetting->value)) {
-            try {
-                $decrypted = Crypt::decryptString($rawKeySetting->value);
-                $maskedKey = substr($decrypted, 0, 7) . str_repeat('•', max(8, strlen($decrypted) - 11)) . substr($decrypted, -4);
-            } catch (\Throwable) {
-                $maskedKey = '••••••••••••••••';
-            }
-        }
+        $isConfigured = !empty($rawKeySetting?->value);
+        $hasSecret = !empty($rawSecretSetting?->value);
 
-        $maskedSecret = null;
-        if ($rawSecretSetting && !empty($rawSecretSetting->value)) {
-            try {
-                $decrypted = Crypt::decryptString($rawSecretSetting->value);
-                $maskedSecret = substr($decrypted, 0, 6) . str_repeat('•', max(8, strlen($decrypted) - 10)) . substr($decrypted, -4);
-            } catch (\Throwable) {
-                $maskedSecret = '••••••••••••••••';
-            }
-        }
+        // Security: Return safe masked placeholder without leaking plaintext prefix or suffix characters
+        $maskedKey = $isConfigured ? '••••••••••••••••' : null;
+        $maskedSecret = $hasSecret ? '••••••••••••••••' : null;
 
         $settings = [
-            'is_configured'                 => !empty($rawKeySetting?->value),
+            'is_configured'                 => $isConfigured,
+            'has_api_key'                   => $isConfigured,
+            'has_webhook_secret'            => $hasSecret,
             'api_key_masked'                => $maskedKey,
             'webhook_secret_masked'         => $maskedSecret,
             'webhook_url'                   => url('/api/webhooks/wuapi'),
@@ -76,21 +65,26 @@ class WuapiSettingsController extends Controller
     public function saveSettings(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'api_key'             => 'nullable|string|max:500',
-            'webhook_secret'      => 'nullable|string|max:500',
-            'emergency_stop'      => 'nullable|boolean',
-            'auto_send_invoices'  => 'nullable|boolean',
-            'auto_send_reminders' => 'nullable|boolean',
-            'auto_send_receipts'  => 'nullable|boolean',
-            'auto_admin_summary'  => 'nullable|boolean',
-            'admin_numbers'       => 'nullable|string|max:255',
-            'reminder_min_amount' => 'nullable|numeric|min:0',
-            'proxy_country'       => 'nullable|string|max:5',
-            'proxy_city'          => 'nullable|string|max:50',
+            'api_key'              => 'nullable|string|max:500',
+            'webhook_secret'       => 'nullable|string|max:500',
+            'clear_credentials'    => 'nullable|boolean',
+            'clear_api_key'        => 'nullable|boolean',
+            'clear_webhook_secret' => 'nullable|boolean',
+            'emergency_stop'       => 'nullable|boolean',
+            'auto_send_invoices'   => 'nullable|boolean',
+            'auto_send_reminders'  => 'nullable|boolean',
+            'auto_send_receipts'   => 'nullable|boolean',
+            'auto_admin_summary'   => 'nullable|boolean',
+            'admin_numbers'        => 'nullable|string|max:255',
+            'reminder_min_amount'  => 'nullable|numeric|min:0',
+            'proxy_country'        => 'nullable|string|max:5',
+            'proxy_city'           => 'nullable|string|max:50',
         ]);
 
-        // Save API Key if provided and not masked placeholder
-        if (!empty($validated['api_key']) && !str_contains($validated['api_key'], '•')) {
+        // Clear or Save API Key
+        if (!empty($validated['clear_credentials']) || !empty($validated['clear_api_key'])) {
+            Setting::where('key', 'whatsapp_wuapi_api_key')->delete();
+        } elseif (!empty($validated['api_key']) && !str_contains($validated['api_key'], '•')) {
             $encryptedKey = Crypt::encryptString(trim($validated['api_key']));
             Setting::updateOrCreate(
                 ['key' => 'whatsapp_wuapi_api_key'],
@@ -98,8 +92,10 @@ class WuapiSettingsController extends Controller
             );
         }
 
-        // Save Webhook Secret if provided and not masked placeholder
-        if (!empty($validated['webhook_secret']) && !str_contains($validated['webhook_secret'], '•')) {
+        // Clear or Save Webhook Secret
+        if (!empty($validated['clear_credentials']) || !empty($validated['clear_webhook_secret'])) {
+            Setting::where('key', 'whatsapp_wuapi_webhook_secret')->delete();
+        } elseif (!empty($validated['webhook_secret']) && !str_contains($validated['webhook_secret'], '•')) {
             $encryptedSecret = Crypt::encryptString(trim($validated['webhook_secret']));
             Setting::updateOrCreate(
                 ['key' => 'whatsapp_wuapi_webhook_secret'],

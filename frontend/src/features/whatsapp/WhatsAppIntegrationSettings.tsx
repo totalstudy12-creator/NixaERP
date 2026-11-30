@@ -26,6 +26,7 @@ import {
   FiExternalLink,
   FiSettings,
   FiLifeBuoy,
+  FiShield,
 } from 'react-icons/fi';
 
 export const WhatsAppIntegrationSettings: React.FC = () => {
@@ -167,6 +168,28 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
   }, [qrPollingInterval]);
 
   // Save Settings Handler
+  // Clear Saved Credentials
+  const handleClearCredentials = async () => {
+    if (!window.confirm('Are you sure you want to remove and unsave stored Wuapi API credentials?')) {
+      return;
+    }
+    setSavingSettings(true);
+    try {
+      const res = await apiClient.saveWhatsAppSettings({ clear_credentials: true });
+      if (res.data?.success) {
+        showToast('API credentials removed successfully.');
+        setApiKeyInput('');
+        setWebhookSecretInput('');
+        await loadSettings();
+      }
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Failed to clear credentials';
+      showToast(msg, 'error');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
   const handleSaveSettings = async (overrides: Partial<WhatsAppSettings> = {}) => {
     setSavingSettings(true);
     try {
@@ -540,11 +563,17 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
                       Get Key from Wuapi Dashboard <FiExternalLink size={10} />
                     </a>
                   </div>
-                  {settings?.is_configured && settings?.api_key_masked && (
+                  {settings?.is_configured ? (
                     <div className="mt-1 flex items-center gap-2">
                       <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">
-                        <FiCheck size={13} className="text-emerald-600 dark:text-emerald-400" />
-                        Active key saved: <span className="font-mono">{settings.api_key_masked}</span>
+                        <FiShield size={13} className="text-emerald-600 dark:text-emerald-400" />
+                        Active key configured (Stored encrypted at rest)
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="mt-1 flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800">
+                        Not configured
                       </span>
                     </div>
                   )}
@@ -584,11 +613,17 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Webhook Signing Secret (HMAC-SHA256)
                   </label>
-                  {settings?.webhook_secret_masked && (
+                  {settings?.webhook_secret_masked ? (
                     <div className="mt-1 flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
-                        <FiCheck size={13} className="text-slate-500 dark:text-slate-400" />
-                        Active secret saved: <span className="font-mono">{settings.webhook_secret_masked}</span>
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">
+                        <FiShield size={13} className="text-emerald-600 dark:text-emerald-400" />
+                        Active secret configured (Stored encrypted at rest)
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="mt-1 flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700">
+                        Not configured (optional for signing verification)
                       </span>
                     </div>
                   )}

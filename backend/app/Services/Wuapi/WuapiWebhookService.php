@@ -74,7 +74,7 @@ class WuapiWebhookService
         $eventRecord = WhatsAppWebhookEvent::create([
             'event_id'     => $eventId,
             'event_type'   => $eventType,
-            'payload'      => $payload,
+            'payload'      => $this->sanitizePayload($payload),
             'processed_at' => now(),
         ]);
 
@@ -89,7 +89,26 @@ class WuapiWebhookService
             'account.disconnected'    => $this->onAccountDisconnected($data),
             'account.qr_code_issued'  => $this->onAccountQrIssued($data),
             'message.received'        => $this->onMessageReceived($data),
-            default                   => Log::info("Unhandled Wuapi event: {$eventType}"),
+            'contact.picture_updated',
+            'contact.updated',
+            'contacts.update',
+            'contacts.upsert'         => $this->onContactUpdated($data),
+            'story.received',
+            'status.received'         => $this->onStoryReceived($data),
+            'chats.updated',
+            'chat.updated',
+            'chats.update',
+            'chats.upsert',
+            'chats.delete'            => $this->onChatUpdated($data),
+            'presence.updated',
+            'presence.update'         => $this->onPresenceUpdated($data),
+            'group.participant_update',
+            'group.update'            => $this->onGroupUpdated($data),
+            'message.ack',
+            'messages.ack'            => $this->onMessageAck($data),
+            'call.received',
+            'call.offer'              => $this->onCallReceived($data),
+            default                   => Log::debug("Ignored passive Wuapi event: {$eventType}"),
         };
 
         return ['status' => 'success', 'event_id' => $eventId];
@@ -217,6 +236,110 @@ class WuapiWebhookService
             ]);
             Log::info("Customer #{$customer->id} ({$customer->name}) opted into WhatsApp messages via inbound '{$text}' keyword.");
         }
+    }
+
+    /**
+     * Handle contact profile / picture update event.
+     */
+    protected function onContactUpdated(array $data): void
+    {
+        $phone = $data['phone'] ?? $data['from'] ?? $data['id'] ?? $data['jid'] ?? null;
+        $pictureUrl = $data['url'] ?? $data['pictureUrl'] ?? $data['imgUrl'] ?? $data['picture'] ?? null;
+
+        if ($phone) {
+            $clean = preg_replace('/[^0-9]/', '', (string)$phone);
+            if ($clean && !empty($data['profileName'])) {
+                WhatsAppAccount::where('phone', 'like', "%{$clean}%")
+                    ->update(['profile_name' => $data['profileName']]);
+            }
+        }
+
+        Log::debug("Wuapi contact picture/profile updated", [
+            'has_picture' => !empty($pictureUrl),
+        ]);
+    }
+
+    /**
+     * Handle incoming story / status event.
+     */
+    protected function onStoryReceived(array $data): void
+    {
+        Log::debug("Wuapi story broadcast acknowledged");
+    }
+
+    /**
+     * Handle passive chat list update.
+     */
+    protected function onChatUpdated(array $data): void
+    {
+        Log::debug("Wuapi chat state updated");
+    }
+
+    /**
+     * Handle passive presence update (typing / online status).
+     */
+    protected function onPresenceUpdated(array $data): void
+    {
+        Log::debug("Wuapi presence state updated");
+    }
+
+    /**
+     * Handle passive group update.
+     */
+    protected function onGroupUpdated(array $data): void
+    {
+        Log::debug("Wuapi group state updated");
+    }
+
+    /**
+     * Handle passive message delivery ACK.
+     */
+    protected function onMessageAck(array $data): void
+    {
+        $msgId = $data['id'] ?? $data['messageId'] ?? null;
+        $status = $data['status'] ?? $data['ack'] ?? null;
+
+        if ($msgId && $status) {
+            $normalizedStatus = match ($status) {
+                2, 'sent'      => 'sent',
+                3, 'delivered' => 'delivered',
+                4, 'read'      => 'read',
+                default        => null,
+            };
+
+            if ($normalizedStatus) {
+                WhatsAppMessage::where('message_id', $msgId)
+                    ->where('status', '!=', 'read')
+                    ->update([
+                        'status' => $normalizedStatus,
+                        "{$normalizedStatus}_at" => now(),
+                    ]);
+            }
+        }
+    }
+
+    /**
+     * Handle passive incoming call event.
+     */
+    protected function onCallReceived(array $data): void
+    {
+        Log::debug("Wuapi call event acknowledged");
+    }
+
+    /**
+     * Redact sensitive credentials/tokens from webhook payloads before persistence.
+     */
+    protected function sanitizePayload(array $payload): array
+    {
+        $sensitiveKeys = ['api_key', 'apikey', 'secret', 'webhook_secret', 'token', 'auth', 'password', 'pairing_code', 'pairingcode'];
+
+        array_walk_recursive($payload, function (&$value, $key) use ($sensitiveKeys) {
+            if (in_array(strtolower((string)$key), $sensitiveKeys, true) && is_string($value)) {
+                $value = '[REDACTED]';
+            }
+        });
+
+        return $payload;
     }
 
     protected function resolveWebhookSecret(): ?string

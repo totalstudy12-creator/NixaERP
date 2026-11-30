@@ -307,4 +307,100 @@ class WuapiIntegrationTest extends TestCase
         $this->assertEquals('hi', $customer->whatsapp_preferred_language);
         $this->assertNotNull($customer->whatsapp_consent_at);
     }
+
+    public function test_webhook_handles_contact_picture_updated_event(): void
+    {
+        $secret = 'whsec_test_secret_abc123xyz456';
+        Setting::updateOrCreate(
+            ['key' => 'whatsapp_wuapi_webhook_secret'],
+            ['value' => Crypt::encryptString($secret), 'group' => 'whatsapp']
+        );
+
+        $payload = [
+            'id'    => 'wh_pic_' . uniqid(),
+            'event' => 'contact.picture_updated',
+            'data'  => [
+                'phone'      => '919876543210',
+                'pictureUrl' => 'https://pps.whatsapp.net/v/t61.24694-24/test.jpg',
+            ],
+        ];
+
+        $rawBody = json_encode($payload);
+        $timestamp = time();
+        $signature = hash_hmac('sha256', "{$timestamp}.{$rawBody}", $secret);
+
+        $response = $this->call(
+            'POST',
+            '/api/webhooks/wuapi',
+            [],
+            [],
+            [],
+            [
+                'HTTP_Wuapi-Signature' => "t={$timestamp},v1={$signature}",
+                'CONTENT_TYPE'         => 'application/json',
+            ],
+            $rawBody
+        );
+
+        $response->assertOk();
+        $response->assertJson(['success' => true]);
+    }
+
+    public function test_webhook_handles_story_received_event(): void
+    {
+        $secret = 'whsec_test_secret_abc123xyz456';
+        Setting::updateOrCreate(
+            ['key' => 'whatsapp_wuapi_webhook_secret'],
+            ['value' => Crypt::encryptString($secret), 'group' => 'whatsapp']
+        );
+
+        $payload = [
+            'id'    => 'wh_story_' . uniqid(),
+            'event' => 'story.received',
+            'data'  => [
+                'from' => '919876543210@s.whatsapp.net',
+                'type' => 'image',
+            ],
+        ];
+
+        $rawBody = json_encode($payload);
+        $timestamp = time();
+        $signature = hash_hmac('sha256', "{$timestamp}.{$rawBody}", $secret);
+
+        $response = $this->call(
+            'POST',
+            '/api/webhooks/wuapi',
+            [],
+            [],
+            [],
+            [
+                'HTTP_Wuapi-Signature' => "t={$timestamp},v1={$signature}",
+                'CONTENT_TYPE'         => 'application/json',
+            ],
+            $rawBody
+        );
+
+        $response->assertOk();
+        $response->assertJson(['success' => true]);
+    }
+
+    public function test_save_settings_clears_credentials_when_requested(): void
+    {
+        Setting::updateOrCreate(
+            ['key' => 'whatsapp_wuapi_api_key'],
+            ['value' => Crypt::encryptString('wu_live_some_secret'), 'group' => 'whatsapp', 'is_secret' => true]
+        );
+        Setting::updateOrCreate(
+            ['key' => 'whatsapp_wuapi_webhook_secret'],
+            ['value' => Crypt::encryptString('whsec_some_secret'), 'group' => 'whatsapp', 'is_secret' => true]
+        );
+
+        $response = $this->postJson('/api/whatsapp/settings', [
+            'clear_credentials' => true,
+        ]);
+
+        $response->assertOk();
+        $this->assertNull(Setting::where('key', 'whatsapp_wuapi_api_key')->first());
+        $this->assertNull(Setting::where('key', 'whatsapp_wuapi_webhook_secret')->first());
+    }
 }

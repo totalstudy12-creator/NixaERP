@@ -135,9 +135,15 @@ class SettingsController extends Controller
                 ], 404);
             }
 
+            $data = $setting->toArray();
+            if ($setting->isSecretKey() || $setting->is_secret) {
+                $data['value'] = $setting->value ? '********' : '';
+                $data['is_secret'] = true;
+            }
+
             return response()->json([
                 'success' => true,
-                'data' => $setting,
+                'data' => $data,
             ]);
         } catch (Throwable $e) {
             report($e);
