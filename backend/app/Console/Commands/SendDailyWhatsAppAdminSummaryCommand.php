@@ -15,7 +15,14 @@ class SendDailyWhatsAppAdminSummaryCommand extends Command
         $this->info("Sending daily admin WhatsApp business briefing...");
         $result = $summaryService->sendDailySummary(false);
 
-        $this->info("Briefing completed: Dispatched {$result['dispatched']} messages.");
+        if (($result['status'] ?? '') === 'skipped') {
+            $this->info("Briefing skipped: " . ($result['reason'] ?? 'Not enabled'));
+            return Command::SUCCESS;
+        }
+
+        $dispatched = (int) ($result['dispatched'] ?? 0);
+        $failed = (int) ($result['failed'] ?? 0);
+        $this->info("Briefing completed: Dispatched {$dispatched} message(s)" . ($failed > 0 ? " ({$failed} failed)" : "") . ".");
         return Command::SUCCESS;
     }
 }

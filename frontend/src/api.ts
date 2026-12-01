@@ -1,4 +1,5 @@
 import { useAuthStore } from './store/auth';
+import { useMaintenanceStore } from './store/maintenance';
 
 // -----------------------------------------------------------------------------
 // API BASE
@@ -499,6 +500,13 @@ export const apiClient = {
       // -----------------------------------------------------------------------
 
       if (!response.ok) {
+        if (
+          response.status === 503 &&
+          (body?.code === 'SYSTEM_MAINTENANCE' || body?.code === 'SYSTEM_READ_ONLY')
+        ) {
+          useMaintenanceStore.getState().applyServerSignal(body.code, body);
+        }
+
         const fallbackEndpoints =
           method === 'GET'
             ? DASHBOARD_ENDPOINT_FALLBACKS[endpoint] || []
@@ -3473,7 +3481,7 @@ export const apiClient = {
     return this.request('GET', '/whatsapp/messages/stats');
   },
 
-  async sendWhatsAppManualMessage(data: { to_number: string; text: string; account_id?: string }) {
+  async sendWhatsAppManualMessage(data: { to_number?: string; to_numbers?: string[]; text: string; account_id?: string }) {
     return this.request('POST', '/whatsapp/messages/send', data);
   },
 
@@ -3501,8 +3509,8 @@ export const apiClient = {
     return this.request('POST', `/whatsapp/customers/${customerId}/consent`, data);
   },
 
-  async broadcastWhatsAppAdminSummary() {
-    return this.request('POST', '/whatsapp/admin-summary/broadcast');
+  async broadcastWhatsAppAdminSummary(data?: { phone_numbers?: string[]; admin_numbers?: string }) {
+    return this.request('POST', '/whatsapp/admin-summary/broadcast', data);
   },
 
   /* ------------------- Fast2SMS Gateway Integration ------------------- */
@@ -3611,6 +3619,185 @@ export const apiClient = {
     assigned_to?: number;
   }) {
     return this.request('POST', '/support-tickets/convert-whatsapp', data);
+  },
+
+  /* ------------------- Customer & Invoice Analytics ------------------- */
+  async getAnalyticsFilterOptions(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/filters/options${query}`);
+  },
+
+  async getAnalyticsPresets(scope: string) {
+    const query = buildQuery({ scope });
+    return this.request('GET', `/analytics/presets${query}`);
+  },
+
+  async saveAnalyticsPreset(data: { scope: string; name: string; filters: Record<string, unknown>; is_default?: boolean }) {
+    return this.request('POST', '/analytics/presets', data);
+  },
+
+  async deleteAnalyticsPreset(presetId: number) {
+    return this.request('DELETE', `/analytics/presets/${presetId}`);
+  },
+
+  async getCustomerAnalyticsOverview(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/overview${query}`);
+  },
+
+  async getReturningCustomerAnalytics(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/returning${query}`);
+  },
+
+  async getCustomerRetentionAnalytics(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/retention${query}`);
+  },
+
+  async getCustomerCohortAnalytics(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/cohorts${query}`);
+  },
+
+  async getCustomerSegments(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/segments${query}`);
+  },
+
+  async getCustomerSegmentRules(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/segment-rules${query}`);
+  },
+
+  async saveCustomerSegmentRules(data: Record<string, unknown>) {
+    return this.request('PUT', '/analytics/customers/segment-rules', data);
+  },
+
+  async getCustomerPurchaseHistoryList(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/purchase-history${query}`);
+  },
+
+  async getCustomerPurchaseIntelligence(customerId: number, params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/${customerId}/purchase-intelligence${query}`);
+  },
+
+  async getCustomerFollowUpOpportunities(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/follow-up-opportunities${query}`);
+  },
+
+  async getAnalyticsFollowUpTasks(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/customers/follow-up-tasks${query}`);
+  },
+
+  async createAnalyticsFollowUpTask(data: {
+    customer_id: number;
+    assigned_to?: number;
+    title: string;
+    task_type?: string;
+    priority?: string;
+    source_segment?: string;
+    due_date?: string;
+    notes?: string;
+  }) {
+    return this.request('POST', '/analytics/customers/follow-up-tasks', data);
+  },
+
+  async updateAnalyticsFollowUpTask(taskId: number, data: Record<string, unknown>) {
+    return this.request('PATCH', `/analytics/customers/follow-up-tasks/${taskId}`, data);
+  },
+
+  async getInvoiceAnalyticsOverview(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/invoices/overview${query}`);
+  },
+
+  async getInvoiceAnalyticsTrends(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/invoices/trends${query}`);
+  },
+
+  async getInvoicePaymentAnalysis(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/invoices/payment-analysis${query}`);
+  },
+
+  async getProductRepeatPurchaseAnalytics(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/analytics/products/repeat-purchase${query}`);
+  },
+
+  async exportAnalyticsReport(payload: Record<string, unknown>): Promise<{ blob: Blob; filename: string }> {
+    const token = useAuthStore.getState().token;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/csv, application/vnd.ms-excel',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const response = await fetch(`${API_BASE}/analytics/exports`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.message || response.statusText || 'Export failed.');
+    }
+
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match?.[1] || `nixaerp_${payload.report_type || 'analytics'}.${payload.format === 'excel' ? 'xls' : 'csv'}`;
+    const blob = await response.blob();
+    return { blob, filename };
+  },
+
+  // ---------------------------------------------------------------------------
+  // System Maintenance Mode & Scheduling
+  // ---------------------------------------------------------------------------
+
+  async getPublicMaintenanceStatus() {
+    return this.request('GET', '/maintenance/status');
+  },
+
+  async getMaintenanceOverview() {
+    return this.request('GET', '/system/maintenance/overview');
+  },
+
+  async enableMaintenanceMode(payload: Record<string, unknown>) {
+    return this.request('POST', '/system/maintenance/enable', payload);
+  },
+
+  async disableMaintenanceMode(reason?: string) {
+    return this.request('POST', '/system/maintenance/disable', { reason });
+  },
+
+  async updateMaintenanceConfig(payload: Record<string, unknown>) {
+    return this.request('PUT', '/system/maintenance/config', payload);
+  },
+
+  async createMaintenanceSchedule(payload: Record<string, unknown>) {
+    return this.request('POST', '/system/maintenance/schedules', payload);
+  },
+
+  async updateMaintenanceSchedule(scheduleId: number, payload: Record<string, unknown>) {
+    return this.request('PUT', `/system/maintenance/schedules/${scheduleId}`, payload);
+  },
+
+  async cancelMaintenanceSchedule(scheduleId: number, reason?: string) {
+    return this.request('POST', `/system/maintenance/schedules/${scheduleId}/cancel`, { reason });
+  },
+
+  async getMaintenanceHistory(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/system/maintenance/history${query}`);
   },
 };
 

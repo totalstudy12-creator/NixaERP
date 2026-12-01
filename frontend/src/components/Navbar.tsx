@@ -24,6 +24,7 @@ import {
   Check,
   CheckCheck,
   X,
+  User,
   MessageSquare,
   Activity,
 } from 'lucide-react';
@@ -121,15 +122,34 @@ export function Navbar({ onMenuClick }: NavbarProps) {
 
   const markAllNotificationsRead = useCallback(async () => {
     try {
-      await apiClient.request('POST', '/notifications/mark-all-read');
+      await apiClient.request('POST', '/notifications/read-all');
       setNotificationUnreadCount(0);
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
       showSuccess('Notifications', 'All notifications marked as read.');
     } catch {
+      try {
+        await apiClient.request('POST', '/notifications/mark-all-read');
+      } catch {
+        // ignore
+      }
       setNotificationUnreadCount(0);
       setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     }
   }, [showSuccess]);
+
+  const markNotificationRead = useCallback(async (id: string | number) => {
+    try {
+      await apiClient.request('POST', `/notifications/${id}/read`);
+      setNotificationUnreadCount((prev) => Math.max(0, prev - 1));
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+      );
+    } catch {
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+      );
+    }
+  }, []);
 
   useEffect(() => {
     void loadNotifications();
@@ -759,11 +779,13 @@ export function Navbar({ onMenuClick }: NavbarProps) {
                       filteredNotifications.map((n) => (
                         <div
                           key={n.id}
+                          onClick={() => !n.read && markNotificationRead(n.id)}
                           className={`rounded-xl p-2.5 transition border ${
                             !n.read
-                              ? 'bg-slate-800/70 border-slate-700/60'
+                              ? 'bg-slate-800/70 border-slate-700/60 cursor-pointer hover:bg-slate-800'
                               : 'bg-transparent border-transparent hover:bg-slate-800/40'
                           }`}
+                          title={!n.read ? 'Click to mark as read' : undefined}
                         >
                           <div className="flex items-start justify-between gap-2">
                             <p className="text-xs font-semibold text-slate-200">{n.title || 'System Notification'}</p>
@@ -848,39 +870,21 @@ export function Navbar({ onMenuClick }: NavbarProps) {
                   {/* Menu Links */}
                   <div className="py-1 space-y-0.5">
                     <Link
+                      to="/profile"
+                      onClick={() => setIsDropdownOpen(false)}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
+                    >
+                      <User size={14} className="text-slate-400" />
+                      Profile
+                    </Link>
+
+                    <Link
                       to="/settings"
                       onClick={() => setIsDropdownOpen(false)}
                       className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
                     >
                       <Settings size={14} className="text-slate-400" />
-                      Settings &amp; Preferences
-                    </Link>
-
-                    <Link
-                      to="/settings?tab=whatsapp"
-                      onClick={() => setIsDropdownOpen(false)}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-emerald-400 transition hover:bg-emerald-500/10 hover:text-emerald-300"
-                    >
-                      <MessageSquare size={14} className="text-emerald-400" />
-                      WhatsApp (Wuapi) Integration
-                    </Link>
-
-                    <Link
-                      to="/user-roles"
-                      onClick={() => setIsDropdownOpen(false)}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
-                    >
-                      <Shield size={14} className="text-slate-400" />
-                      Roles &amp; Access Controls
-                    </Link>
-
-                    <Link
-                      to="/system/audit-monitoring"
-                      onClick={() => setIsDropdownOpen(false)}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-xs font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
-                    >
-                      <Activity size={14} className="text-slate-400" />
-                      System Telemetry &amp; Health
+                      Settings
                     </Link>
                   </div>
 

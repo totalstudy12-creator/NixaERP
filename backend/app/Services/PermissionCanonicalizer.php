@@ -367,6 +367,50 @@ class PermissionCanonicalizer
         ],
 
         // ==========================================
+        // 2a-bis. SYSTEM MAINTENANCE MODE
+        // ==========================================
+        'system.maintenance.view' => [
+            'group'       => 'System Maintenance',
+            'label'       => 'View Maintenance Configuration',
+            'description' => 'View current maintenance mode status, schedules, and configuration',
+        ],
+        'system.maintenance.manage' => [
+            'group'       => 'System Maintenance',
+            'label'       => 'Manage Maintenance Settings',
+            'description' => 'Modify maintenance mode settings, branding, and support contact options',
+        ],
+        'system.maintenance.enable' => [
+            'group'       => 'System Maintenance',
+            'label'       => 'Enable Maintenance Mode',
+            'description' => 'Activate full or read-only maintenance mode immediately',
+        ],
+        'system.maintenance.disable' => [
+            'group'       => 'System Maintenance',
+            'label'       => 'Disable Maintenance Mode',
+            'description' => 'Deactivate maintenance mode and restore normal ERP operation',
+        ],
+        'system.maintenance.schedule' => [
+            'group'       => 'System Maintenance',
+            'label'       => 'Schedule Maintenance Windows',
+            'description' => 'Create, update, reschedule, and cancel planned maintenance windows',
+        ],
+        'system.maintenance.manage_message' => [
+            'group'       => 'System Maintenance',
+            'label'       => 'Manage Maintenance Message & Branding',
+            'description' => 'Edit maintenance titles, public notices, logos, and contact details',
+        ],
+        'system.maintenance.view_history' => [
+            'group'       => 'System Maintenance',
+            'label'       => 'View Maintenance Audit History',
+            'description' => 'Inspect maintenance activation, schedule, and bypass audit logs',
+        ],
+        'system.maintenance.bypass' => [
+            'group'       => 'System Maintenance',
+            'label'       => 'Bypass Maintenance Mode',
+            'description' => 'Access ERP modules and perform authorized operations during maintenance mode',
+        ],
+
+        // ==========================================
         // 2b. SECURITY FIREWALL & ACCESS CONTROL
         // ==========================================
         'security.view' => [
@@ -1498,6 +1542,65 @@ class PermissionCanonicalizer
             'label'       => 'Manage Demand Settings',
             'description' => 'Configure forecasting parameters, lead time defaults, and seasonal festival calendars',
         ],
+
+        // ==========================================
+        // CUSTOMER & INVOICE ANALYTICS
+        // ==========================================
+        'analytics.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Customer & Invoice Analytics',
+            'description' => 'Access the Customer & Invoice Analytics workspace',
+        ],
+        'analytics.customers.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Customer Analytics',
+            'description' => 'View customer analytics overview, purchase history, and customer intelligence',
+        ],
+        'analytics.customers.returning.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Returning Customer Analytics',
+            'description' => 'View returning vs new customer counts, acquisition, and repeat frequency',
+        ],
+        'analytics.customers.retention.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Customer Retention & Cohorts',
+            'description' => 'View customer retention rates, churn indicators, and cohort analysis',
+        ],
+        'analytics.customers.segments.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Customer Segmentation & RFM',
+            'description' => 'View rule-based customer segments and RFM scoring',
+        ],
+        'analytics.customers.financials.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Customer Financial Analytics',
+            'description' => 'Access restricted customer revenue, outstanding balance, CLV, and payment totals',
+        ],
+        'analytics.invoices.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Invoice Analytics',
+            'description' => 'Access invoice analytics, trends, payment analysis, and returns breakdown',
+        ],
+        'analytics.products.repeat_purchase.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Product Repeat Purchase Analytics',
+            'description' => 'Analyze product and category repeat purchase behavior',
+        ],
+        'analytics.salesperson.performance.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Salesperson Performance Analytics',
+            'description' => 'View salesperson invoice and customer retention performance',
+        ],
+        'analytics.branch.performance.view' => [
+            'group'       => 'Analytics',
+            'label'       => 'View Branch Performance Analytics',
+            'description' => 'View branch-wise invoice and customer analytics performance',
+        ],
+        'analytics.export' => [
+            'group'       => 'Analytics',
+            'label'       => 'Export Analytics Reports',
+            'description' => 'Export customer, cohort, product repeat, and invoice analytics to CSV/Excel',
+        ],
     ];
 
     /**
@@ -1517,6 +1620,20 @@ class PermissionCanonicalizer
         'view reorder recommendations'          => 'demand_intelligence.inventory.view',
         'demand_intelligence.reorder:manage'    => 'demand_intelligence.reorder.manage',
         'manage reorders'                       => 'demand_intelligence.reorder.manage',
+
+        // --- Customer & Invoice Analytics ---
+        'analytics:view'                            => 'analytics.view',
+        'view customer invoice analytics'           => 'analytics.view',
+        'analytics.customers:view'                  => 'analytics.customers.view',
+        'analytics.customers.returning:view'        => 'analytics.customers.returning.view',
+        'analytics.customers.retention:view'        => 'analytics.customers.retention.view',
+        'analytics.customers.segments:view'         => 'analytics.customers.segments.view',
+        'analytics.customers.financials:view'       => 'analytics.customers.financials.view',
+        'analytics.invoices:view'                   => 'analytics.invoices.view',
+        'analytics.products.repeat_purchase:view'   => 'analytics.products.repeat_purchase.view',
+        'analytics.salesperson.performance:view'    => 'analytics.salesperson.performance.view',
+        'analytics.branch.performance:view'         => 'analytics.branch.performance.view',
+        'analytics:export'                          => 'analytics.export',
 
         // --- Dashboard & Analytics ---
         'view dashboard'                        => 'dashboard.view',
@@ -1667,6 +1784,30 @@ class PermissionCanonicalizer
         'backups.delete'                => 'system.backups.delete',
         'backup.settings'               => 'system.backups.settings',
         'manage backup settings'        => 'system.backups.settings',
+
+        // --- System Maintenance Mode ---
+        'system.maintenance.view'           => 'system.maintenance.view',
+        'maintenance.view'                  => 'system.maintenance.view',
+        'view maintenance'                  => 'system.maintenance.view',
+        'system.maintenance.manage'         => 'system.maintenance.manage',
+        'maintenance.manage'                => 'system.maintenance.manage',
+        'manage maintenance'                => 'system.maintenance.manage',
+        'system.maintenance.enable'         => 'system.maintenance.enable',
+        'maintenance.enable'                => 'system.maintenance.enable',
+        'enable maintenance'                => 'system.maintenance.enable',
+        'system.maintenance.disable'        => 'system.maintenance.disable',
+        'maintenance.disable'               => 'system.maintenance.disable',
+        'disable maintenance'               => 'system.maintenance.disable',
+        'system.maintenance.schedule'       => 'system.maintenance.schedule',
+        'maintenance.schedule'              => 'system.maintenance.schedule',
+        'schedule maintenance'              => 'system.maintenance.schedule',
+        'system.maintenance.manage_message' => 'system.maintenance.manage_message',
+        'maintenance.manage_message'        => 'system.maintenance.manage_message',
+        'system.maintenance.view_history'   => 'system.maintenance.view_history',
+        'maintenance.view_history'          => 'system.maintenance.view_history',
+        'system.maintenance.bypass'         => 'system.maintenance.bypass',
+        'maintenance.bypass'                => 'system.maintenance.bypass',
+        'bypass maintenance'                => 'system.maintenance.bypass',
         // --- Companies & Branches ---
         'view companies'                => 'companies.view',
         'create companies'              => 'companies.create',

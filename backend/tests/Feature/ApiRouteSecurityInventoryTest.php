@@ -21,6 +21,7 @@ class ApiRouteSecurityInventoryTest extends TestCase
             'api/auth/{provider}/callback',
             'api/marketing/gbp-locations',
             'api/status',
+            'api/maintenance/status',
             'api/webhooks/whatsapp',
             'api/webhooks/wuapi',
             'api/webhooks/twilio/notification-status',

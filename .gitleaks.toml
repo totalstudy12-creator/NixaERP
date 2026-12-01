@@ -1,0 +1,20 @@
+title = "NixaERP Gitleaks Security Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow safe placeholder examples and documentation"
+paths = [
+  '''^\.env\.example$''',
+  '''^backend/\.env\.example$''',
+  '''^frontend/\.env\.example$''',
+  '''^mcp-server/\.env\.example$''',
+  '''^docs/.*\.md$''',
+]
+regexes = [
+  '''your-client-id\.apps\.googleusercontent\.com''',
+  '''your-client-secret''',
+  '''erp-whatsapp-local-token''',
+  '''nixa_bio_hw_provision_key_v1''',
+]

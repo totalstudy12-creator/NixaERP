@@ -67,7 +67,11 @@ export interface WhatsAppMessage {
 
 export interface WhatsAppSettings {
   is_configured: boolean;
+  has_api_key?: boolean;
+  has_webhook_secret?: boolean;
+  api_key?: string | null;
   api_key_masked?: string | null;
+  webhook_secret?: string | null;
   webhook_secret_masked?: string | null;
   webhook_url: string;
   emergency_stop: boolean;
@@ -76,6 +80,7 @@ export interface WhatsAppSettings {
   auto_send_receipts: boolean;
   auto_admin_summary: boolean;
   admin_numbers: string;
+  admin_numbers_list?: string[];
   reminder_min_amount: number;
   proxy_country: string;
   proxy_city: string;

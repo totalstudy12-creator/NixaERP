@@ -7,6 +7,7 @@ use App\Models\Setting;
 use App\Models\WhatsAppAccount;
 use App\Services\Wuapi\WuapiAccountService;
 use App\Services\Wuapi\WuapiClient;
+use App\Services\Wuapi\WuapiMessageService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
@@ -17,7 +18,8 @@ class WuapiSettingsController extends Controller
 {
     public function __construct(
         protected WuapiClient $client,
-        protected WuapiAccountService $accountService
+        protected WuapiAccountService $accountService,
+        protected WuapiMessageService $messageService
     ) {}
 
     /**
@@ -28,18 +30,60 @@ class WuapiSettingsController extends Controller
         $rawKeySetting = Setting::where('key', 'whatsapp_wuapi_api_key')->first();
         $rawSecretSetting = Setting::where('key', 'whatsapp_wuapi_webhook_secret')->first();
 
-        $isConfigured = !empty($rawKeySetting?->value);
-        $hasSecret = !empty($rawSecretSetting?->value);
+        $rawKey = $rawKeySetting?->value ?: config('services.wuapi.key') ?: env('WUAPI_API_KEY');
+        $rawSecret = $rawSecretSetting?->value ?: config('services.wuapi.webhook_secret') ?: env('WUAPI_WEBHOOK_SECRET');
 
-        // Security: Return safe masked placeholder without leaking plaintext prefix or suffix characters
-        $maskedKey = $isConfigured ? '••••••••••••••••' : null;
-        $maskedSecret = $hasSecret ? '••••••••••••••••' : null;
+        $isConfigured = !empty($rawKey);
+        $hasSecret = !empty($rawSecret);
+
+        $decryptedKey = null;
+        if (!empty($rawKey)) {
+            try {
+                $decryptedKey = Crypt::decryptString($rawKey);
+            } catch (\Throwable) {
+                $decryptedKey = $rawKey;
+            }
+        }
+
+        $decryptedSecret = null;
+        if (!empty($rawSecret)) {
+            try {
+                $decryptedSecret = Crypt::decryptString($rawSecret);
+            } catch (\Throwable) {
+                $decryptedSecret = $rawSecret;
+            }
+        }
+
+        $maskedKey = null;
+        if (!empty($decryptedKey)) {
+            $len = strlen($decryptedKey);
+            if ($len > 11) {
+                $maskedKey = substr($decryptedKey, 0, 7) . str_repeat('•', max(8, $len - 11)) . substr($decryptedKey, -4);
+            } else {
+                $maskedKey = '••••••••••••••••';
+            }
+        }
+
+        $maskedSecret = null;
+        if (!empty($decryptedSecret)) {
+            $len = strlen($decryptedSecret);
+            if ($len > 10) {
+                $maskedSecret = substr($decryptedSecret, 0, 6) . str_repeat('•', max(8, $len - 10)) . substr($decryptedSecret, -4);
+            } else {
+                $maskedSecret = '••••••••••••••••';
+            }
+        }
+
+        $adminNumbersRaw = Setting::where('key', 'whatsapp_admin_numbers')->value('value') ?: '';
+        $adminNumbersList = $this->messageService->parseAndNormalizeNumbers($adminNumbersRaw);
 
         $settings = [
             'is_configured'                 => $isConfigured,
             'has_api_key'                   => $isConfigured,
             'has_webhook_secret'            => $hasSecret,
+            'api_key'                       => $maskedKey,
             'api_key_masked'                => $maskedKey,
+            'webhook_secret'                => $maskedSecret,
             'webhook_secret_masked'         => $maskedSecret,
             'webhook_url'                   => url('/api/webhooks/wuapi'),
             'emergency_stop'                => (bool) Setting::where('key', 'whatsapp_emergency_stop')->value('value'),
@@ -47,7 +91,8 @@ class WuapiSettingsController extends Controller
             'auto_send_reminders'           => (bool) Setting::where('key', 'whatsapp_auto_send_reminders')->value('value'),
             'auto_send_receipts'            => (bool) Setting::where('key', 'whatsapp_auto_send_receipts')->value('value'),
             'auto_admin_summary'            => (bool) Setting::where('key', 'whatsapp_auto_admin_summary')->value('value'),
-            'admin_numbers'                 => Setting::where('key', 'whatsapp_admin_numbers')->value('value') ?: '',
+            'admin_numbers'                 => implode(', ', $adminNumbersList),
+            'admin_numbers_list'            => $adminNumbersList,
             'reminder_min_amount'           => (float) (Setting::where('key', 'whatsapp_reminder_min_amount')->value('value') ?: 100),
             'proxy_country'                 => Setting::where('key', 'whatsapp_proxy_country')->value('value') ?: 'IN',
             'proxy_city'                    => Setting::where('key', 'whatsapp_proxy_city')->value('value') ?: 'mumbai',
@@ -75,7 +120,9 @@ class WuapiSettingsController extends Controller
             'auto_send_reminders'  => 'nullable|boolean',
             'auto_send_receipts'   => 'nullable|boolean',
             'auto_admin_summary'   => 'nullable|boolean',
-            'admin_numbers'        => 'nullable|string|max:255',
+            'admin_numbers'        => 'nullable|string|max:2000',
+            'admin_numbers_list'   => 'nullable|array',
+            'admin_numbers_list.*' => 'nullable|string|max:30',
             'reminder_min_amount'  => 'nullable|numeric|min:0',
             'proxy_country'        => 'nullable|string|max:5',
             'proxy_city'           => 'nullable|string|max:50',
@@ -103,26 +150,35 @@ class WuapiSettingsController extends Controller
             );
         }
 
-        // Save toggles
-        $toggles = [
-            'whatsapp_emergency_stop'      => $validated['emergency_stop'] ?? false,
-            'whatsapp_auto_send_invoices'  => $validated['auto_send_invoices'] ?? false,
-            'whatsapp_auto_send_reminders' => $validated['auto_send_reminders'] ?? false,
-            'whatsapp_auto_send_receipts'  => $validated['auto_send_receipts'] ?? false,
-            'whatsapp_auto_admin_summary'  => $validated['auto_admin_summary'] ?? false,
+        // Save toggles (preserve existing values when omitted in partial updates)
+        $toggleMap = [
+            'emergency_stop'      => 'whatsapp_emergency_stop',
+            'auto_send_invoices'  => 'whatsapp_auto_send_invoices',
+            'auto_send_reminders' => 'whatsapp_auto_send_reminders',
+            'auto_send_receipts'  => 'whatsapp_auto_send_receipts',
+            'auto_admin_summary'  => 'whatsapp_auto_admin_summary',
         ];
 
-        foreach ($toggles as $key => $val) {
-            Setting::updateOrCreate(
-                ['key' => $key],
-                ['value' => $val ? '1' : '0', 'group' => 'whatsapp', 'type' => 'boolean']
-            );
+        foreach ($toggleMap as $inputKey => $settingKey) {
+            if (array_key_exists($inputKey, $validated)) {
+                Setting::updateOrCreate(
+                    ['key' => $settingKey],
+                    ['value' => !empty($validated[$inputKey]) ? '1' : '0', 'group' => 'whatsapp', 'type' => 'boolean']
+                );
+            }
         }
 
-        if (isset($validated['admin_numbers'])) {
+        $savedNumbersList = null;
+        if (array_key_exists('admin_numbers_list', $validated)) {
+            $savedNumbersList = $this->messageService->parseAndNormalizeNumbers($validated['admin_numbers_list'] ?? []);
+        } elseif (array_key_exists('admin_numbers', $validated)) {
+            $savedNumbersList = $this->messageService->parseAndNormalizeNumbers($validated['admin_numbers'] ?? '');
+        }
+
+        if ($savedNumbersList !== null) {
             Setting::updateOrCreate(
                 ['key' => 'whatsapp_admin_numbers'],
-                ['value' => trim($validated['admin_numbers']), 'group' => 'whatsapp']
+                ['value' => implode(', ', $savedNumbersList), 'group' => 'whatsapp']
             );
         }
 
@@ -147,9 +203,15 @@ class WuapiSettingsController extends Controller
             );
         }
 
+        $currentNumbersList = $savedNumbersList ?? $this->messageService->parseAndNormalizeNumbers(
+            Setting::where('key', 'whatsapp_admin_numbers')->value('value') ?: ''
+        );
+
         return response()->json([
-            'success' => true,
-            'message' => 'WhatsApp configuration saved successfully.',
+            'success'            => true,
+            'message'            => 'WhatsApp configuration saved successfully.',
+            'admin_numbers'      => implode(', ', $currentNumbersList),
+            'admin_numbers_list' => $currentNumbersList,
         ]);
     }
 
@@ -184,6 +246,20 @@ class WuapiSettingsController extends Controller
         $accounts = WhatsAppAccount::orderBy('is_default', 'desc')
             ->orderBy('created_at', 'desc')
             ->get();
+
+        // If local database has 0 accounts and Wuapi client is configured, automatically sync remote accounts
+        if ($accounts->isEmpty() && $this->client->isConfigured()) {
+            try {
+                $synced = $this->accountService->syncAccounts($request->user()?->company_id, $request->user()?->branch_id);
+                if (!empty($synced)) {
+                    $accounts = WhatsAppAccount::orderBy('is_default', 'desc')
+                        ->orderBy('created_at', 'desc')
+                        ->get();
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Automatic Wuapi accounts sync failed: " . $e->getMessage());
+            }
+        }
 
         return response()->json([
             'success'  => true,

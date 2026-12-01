@@ -14,6 +14,9 @@ class Invoice extends Model
         'branch_id',
         'customer_id',
         'order_id',
+        'quotation_id',
+        'created_by',
+        'salesperson_id',
         'invoice_no',
         'public_token',
         'total_amount',
@@ -127,6 +130,16 @@ class Invoice extends Model
     public function order()
     {
         return $this->belongsTo(Order::class);
+    }
+
+    public function creator()
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function salesperson()
+    {
+        return $this->belongsTo(User::class, 'salesperson_id');
     }
 
     public function items()

@@ -78,37 +78,94 @@ class WuapiMessageController extends Controller
     }
 
     /**
-     * Send a custom or test message directly from UI.
+     * Send a custom or test message directly from UI (supports single or multiple phone numbers).
      */
     public function sendManual(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'to_number'  => 'required|string|max:30',
-            'text'       => 'required|string|max:4000',
-            'account_id' => 'nullable|string|max:100',
+            'to_number'    => 'nullable|string|max:2000',
+            'to_numbers'   => 'nullable|array',
+            'to_numbers.*' => 'nullable|string|max:30',
+            'text'         => 'required|string|max:4000',
+            'account_id'   => 'nullable|string|max:100',
         ]);
 
-        try {
-            $msg = $this->messageService->sendText(
-                $validated['to_number'],
-                $validated['text'],
-                [
-                    'category'   => 'manual',
-                    'account_id' => $validated['account_id'] ?? null,
-                ]
-            );
+        $numbers = array_values(array_unique(array_merge(
+            $this->messageService->parseAndNormalizeNumbers($validated['to_numbers'] ?? []),
+            $this->messageService->parseAndNormalizeNumbers($validated['to_number'] ?? null)
+        )));
 
-            return response()->json([
-                'success' => true,
-                'message' => 'Message sent successfully!',
-                'data'    => $msg,
-            ]);
-        } catch (\Throwable $e) {
+        if (empty($numbers)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to send message: ' . $e->getMessage(),
+                'message' => 'Please enter at least one valid phone number.',
+            ], 422);
+        }
+
+        if (count($numbers) === 1) {
+            try {
+                $msg = $this->messageService->sendText(
+                    $numbers[0],
+                    $validated['text'],
+                    [
+                        'category'        => 'manual',
+                        'account_id'      => $validated['account_id'] ?? null,
+                        'idempotency_key' => 'wuapi-manual-' . md5($numbers[0] . $validated['text'] . microtime(true) . random_int(1000, 9999)),
+                    ]
+                );
+
+                return response()->json([
+                    'success'    => true,
+                    'message'    => 'Message sent successfully!',
+                    'data'       => $msg,
+                    'dispatched' => 1,
+                    'failed'     => 0,
+                    'recipients' => 1,
+                ]);
+            } catch (\Throwable $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Failed to send message: ' . $e->getMessage(),
+                ], 400);
+            }
+        }
+
+        $bulk = $this->messageService->sendBulkText(
+            $numbers,
+            $validated['text'],
+            [
+                'category'   => 'manual',
+                'account_id' => $validated['account_id'] ?? null,
+            ],
+            fn (string $num) => 'wuapi-manual-' . md5($num . $validated['text'] . microtime(true) . random_int(1000, 9999))
+        );
+
+        if ($bulk['dispatched'] === 0) {
+            $firstError = collect($bulk['results'])->firstWhere('status', 'failed')['error'] ?? 'Unknown error';
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to send message: ' . $firstError,
+                'data'    => $bulk,
             ], 400);
         }
+
+        $summaryMsg = "Message sent to {$bulk['dispatched']} of {$bulk['recipients']} recipient(s)"
+            . ($bulk['failed'] > 0 ? " ({$bulk['failed']} failed)." : '.');
+
+        return response()->json([
+            'success'    => true,
+            'message'    => $summaryMsg,
+            'data'       => $bulk['results'][0]['data'] ?? null,
+            'dispatched' => $bulk['dispatched'],
+            'failed'     => $bulk['failed'],
+            'recipients' => $bulk['recipients'],
+            'results'    => array_map(fn (array $r) => [
+                'phone'      => $r['phone'],
+                'status'     => $r['status'],
+                'message_id' => $r['message_id'] ?? null,
+                'error'      => $r['error'] ?? null,
+            ], $bulk['results']),
+        ]);
     }
 
     /**

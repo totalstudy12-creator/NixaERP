@@ -36,6 +36,7 @@ class Product extends Model
         'barcode',
         'qr_code',
         'brand',
+        'category',
         'unit',
         'purchase_price',
         'sale_price',

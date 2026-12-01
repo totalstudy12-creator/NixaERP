@@ -123,11 +123,40 @@ class WuapiCustomerActionController extends Controller
      */
     public function broadcastAdminSummary(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'phone_numbers'   => 'nullable|array',
+            'phone_numbers.*' => 'nullable|string|max:30',
+            'admin_numbers'   => 'nullable|string|max:2000',
+        ]);
+
+        $override = null;
+        if (!empty($validated['phone_numbers'])) {
+            $override = $validated['phone_numbers'];
+        } elseif (!empty($validated['admin_numbers'])) {
+            $override = $validated['admin_numbers'];
+        }
+
         try {
-            $res = $this->adminSummaryService->sendDailySummary(true);
+            $res = $this->adminSummaryService->sendDailySummary(true, $override);
+
+            if (($res['dispatched'] ?? 0) === 0 && ($res['failed'] ?? 0) > 0) {
+                $firstError = collect($res['results'] ?? [])->firstWhere('status', 'failed')['error']
+                    ?? 'Failed to deliver briefing.';
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Failed to send admin briefing: ' . $firstError,
+                    'data'    => $res,
+                ], 400);
+            }
+
+            $message = ($res['failed'] ?? 0) > 0
+                ? "Daily Executive Business Briefing sent to {$res['dispatched']} of {$res['recipients']} recipient(s) ({$res['failed']} failed)."
+                : "Daily Executive Business Briefing dispatched to {$res['dispatched']} recipient(s).";
+
             return response()->json([
                 'success' => true,
-                'message' => "Admin business digest dispatched to {$res['dispatched']} recipients.",
+                'message' => $message,
                 'data'    => $res,
             ]);
         } catch (\Throwable $e) {

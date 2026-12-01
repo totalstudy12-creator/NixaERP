@@ -611,6 +611,7 @@ class InvoiceController extends Controller
             'additional_charges.*.amount' => 'nullable|numeric|min:0',
 
             'status' => 'nullable|string|max:50',
+            'salesperson_id' => 'nullable|integer|exists:users,id',
 
             'auto_deduct_stock' => 'nullable|boolean',
             'warehouse_id' => 'nullable|integer|exists:warehouses,id',
@@ -671,6 +672,13 @@ class InvoiceController extends Controller
         $actorUser  = Auth::user();
         $actorName  = $actorUser?->name;
         $actorEmail = $actorUser?->email;
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('invoices', 'created_by') && empty($data['created_by'])) {
+            $data['created_by'] = $actorId;
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('invoices', 'salesperson_id') && empty($data['salesperson_id'])) {
+            $data['salesperson_id'] = $actorId;
+        }
 
         [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
             $request->filled('company_id') ? (int) $request->input('company_id') : null,
@@ -1043,6 +1051,13 @@ class InvoiceController extends Controller
         $actorUser  = Auth::user();
         $actorName  = $actorUser?->name;
         $actorEmail = $actorUser?->email;
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('invoices', 'created_by') && empty($invoice->created_by)) {
+            $data['created_by'] = $actorId;
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('invoices', 'salesperson_id') && empty($invoice->salesperson_id) && empty($data['salesperson_id'])) {
+            $data['salesperson_id'] = $actorId;
+        }
 
         return DB::transaction(function () use (
             $invoice,
@@ -1485,6 +1500,13 @@ class InvoiceController extends Controller
         $actorUser  = Auth::user();
         $actorName  = $actorUser?->name;
         $actorEmail = $actorUser?->email;
+
+        if (\Illuminate\Support\Facades\Schema::hasColumn('invoices', 'created_by') && empty($data['created_by'])) {
+            $data['created_by'] = $actorId;
+        }
+        if (\Illuminate\Support\Facades\Schema::hasColumn('invoices', 'salesperson_id') && empty($data['salesperson_id'])) {
+            $data['salesperson_id'] = $actorId;
+        }
 
         return DB::transaction(function () use (
             $data,

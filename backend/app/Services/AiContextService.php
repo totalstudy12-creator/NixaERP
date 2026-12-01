@@ -270,10 +270,16 @@ class AiContextService
     {
         try {
             $inwardToday = (float) \App\Models\Payment::where('payment_direction', 'inward')
-                ->whereDate('payment_date', \Carbon\Carbon::today())
+                ->where(function ($q) {
+                    $q->whereDate('transaction_date', \Carbon\Carbon::today())
+                      ->orWhereDate('created_at', \Carbon\Carbon::today());
+                })
                 ->sum('amount');
             $outwardToday = (float) \App\Models\Payment::where('payment_direction', 'outward')
-                ->whereDate('payment_date', \Carbon\Carbon::today())
+                ->where(function ($q) {
+                    $q->whereDate('transaction_date', \Carbon\Carbon::today())
+                      ->orWhereDate('created_at', \Carbon\Carbon::today());
+                })
                 ->sum('amount');
 
             $activeDrawer = null;

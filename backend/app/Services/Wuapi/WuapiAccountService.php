@@ -20,10 +20,8 @@ class WuapiAccountService
         $remoteAccounts = $this->client->listAccounts();
         $synced = [];
 
-        // Normalize response whether it returns ['data' => [...]] or direct array
-        $items = isset($remoteAccounts['data']) && is_array($remoteAccounts['data'])
-            ? $remoteAccounts['data']
-            : (is_array($remoteAccounts) ? $remoteAccounts : []);
+        // Normalize response whether it returns ['data' => [...]], ['accounts' => [...]], or direct array
+        $items = $remoteAccounts['data'] ?? $remoteAccounts['accounts'] ?? (is_array($remoteAccounts) ? $remoteAccounts : []);
 
         foreach ($items as $item) {
             $accountId = $item['id'] ?? $item['account_id'] ?? null;
@@ -63,9 +61,11 @@ class WuapiAccountService
     public function createAccount(string $name, array $proxyLocation = ['country' => 'IN', 'city' => 'mumbai'], ?int $companyId = null, ?int $branchId = null): WhatsAppAccount
     {
         $response = $this->client->createAccount($name, $proxyLocation);
-        $accountId = $response['id'] ?? $response['account_id'] ?? null;
+        $data = $response['data'] ?? $response['account'] ?? $response;
+        $accountId = $data['id'] ?? $data['account_id'] ?? $response['id'] ?? $response['account_id'] ?? null;
 
         if (!$accountId) {
+            Log::error("Wuapi account creation response missing account ID", ['response' => $response]);
             throw new Exception("Wuapi account creation failed: missing account ID in response.");
         }
 
@@ -74,9 +74,9 @@ class WuapiAccountService
             'branch_id'      => $branchId,
             'account_id'     => $accountId,
             'name'           => $name,
-            'status'         => $response['status'] ?? 'initializing',
+            'status'         => $data['status'] ?? $response['status'] ?? 'initializing',
             'proxy_location' => $proxyLocation,
-            'qr_code_url'    => $response['qrCode'] ?? null,
+            'qr_code_url'    => $data['qrCode'] ?? $data['qr_code_url'] ?? $response['qrCode'] ?? null,
             'is_active'      => true,
             'is_default'     => WhatsAppAccount::count() === 0,
         ]);
@@ -90,14 +90,15 @@ class WuapiAccountService
     public function refreshAccountStatus(string $accountId): WhatsAppAccount
     {
         $remote = $this->client->getAccount($accountId);
+        $data = $remote['data'] ?? $remote['account'] ?? $remote;
         $account = WhatsAppAccount::where('account_id', $accountId)->firstOrFail();
 
         $account->update([
-            'status'            => $remote['status'] ?? $account->status,
-            'phone'             => $remote['phoneNumber'] ?? $remote['phone'] ?? $account->phone,
-            'profile_name'      => $remote['profileName'] ?? $account->profile_name,
-            'qr_code_url'       => $remote['qrCode'] ?? $account->qr_code_url,
-            'last_connected_at' => ($remote['status'] ?? '') === 'ready' ? now() : $account->last_connected_at,
+            'status'            => $data['status'] ?? $account->status,
+            'phone'             => $data['phoneNumber'] ?? $data['phone'] ?? $account->phone,
+            'profile_name'      => $data['profileName'] ?? $data['profile_name'] ?? $account->profile_name,
+            'qr_code_url'       => $data['qrCode'] ?? $data['qr_code_url'] ?? $account->qr_code_url,
+            'last_connected_at' => ($data['status'] ?? '') === 'ready' ? now() : $account->last_connected_at,
         ]);
 
         return $account->fresh();
@@ -108,17 +109,19 @@ class WuapiAccountService
      */
     public function requestPairingCode(string $accountId, string $phoneNumber): array
     {
-        $res = $this->client->pairAccount($accountId, $phoneNumber);
-        $code = $res['pairingCode'] ?? $res['code'] ?? null;
+        $cleanPhone = preg_replace('/[^0-9]/', '', $phoneNumber);
+        $response = $this->client->pairAccount($accountId, $cleanPhone);
+        $data = $response['data'] ?? $response;
 
+        $code = $data['pairingCode'] ?? $data['pairing_code'] ?? $response['pairingCode'] ?? null;
         if ($code) {
             WhatsAppAccount::where('account_id', $accountId)->update([
-                'pairing_code' => $code,
-                'pairing_code_expires_at' => now()->addMinutes(3),
+                'pairing_code'            => $code,
+                'pairing_code_expires_at' => now()->addMinutes(10),
             ]);
         }
 
-        return $res;
+        return $data;
     }
 
     /**
@@ -163,9 +166,24 @@ class WuapiAccountService
      */
     public function getDefaultAccount(): ?WhatsAppAccount
     {
-        return WhatsAppAccount::where('is_default', true)->where('is_active', true)->first()
+        $account = WhatsAppAccount::where('is_default', true)->where('is_active', true)->first()
             ?: WhatsAppAccount::where('status', 'ready')->where('is_active', true)->first()
             ?: WhatsAppAccount::where('is_active', true)->first();
+
+        if (!$account && $this->client->isConfigured()) {
+            try {
+                $synced = $this->syncAccounts();
+                if (!empty($synced)) {
+                    $account = WhatsAppAccount::where('is_default', true)->where('is_active', true)->first()
+                        ?: WhatsAppAccount::where('status', 'ready')->where('is_active', true)->first()
+                        ?: WhatsAppAccount::where('is_active', true)->first();
+                }
+            } catch (\Throwable $e) {
+                Log::warning("Wuapi auto-sync in getDefaultAccount failed: " . $e->getMessage());
+            }
+        }
+
+        return $account;
     }
 
     /**

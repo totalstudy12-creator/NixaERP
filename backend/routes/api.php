@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\DeliveryController;
 
 use App\Http\Controllers\Api\AccountingController;
+use App\Http\Controllers\Api\AnalyticsController;
 use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AuthController;
@@ -71,6 +72,7 @@ use App\Http\Controllers\Api\Wuapi\WuapiMessageController;
 use App\Http\Controllers\Api\Wuapi\WuapiCustomerActionController;
 use App\Http\Controllers\Api\Wuapi\WuapiWebhookController;
 use App\Http\Controllers\Api\Fast2Sms\Fast2SmsController;
+use App\Http\Controllers\Api\MaintenanceController;
 use App\Http\Controllers\Api\SupportTicketController;
 use Illuminate\Support\Facades\Route;
 
@@ -95,6 +97,7 @@ Route::post('public/invoices/{token}/verify', [PublicInvoiceController::class, '
 
 /* ============================= HEALTH (public) ========================== */
 Route::get('status', [HealthController::class, 'status']);
+Route::get('maintenance/status', [MaintenanceController::class, 'publicStatus']);
 
 /* ========================== AUTH — public =============================== */
 Route::prefix('auth')->group(function () {
@@ -845,6 +848,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('notifications/{id}/archive', [NotificationController::class, 'archive'])->whereNumber('id')->middleware('permission:notifications.view');
     Route::delete('notifications/{id}', [NotificationController::class, 'destroy'])->whereNumber('id')->middleware('permission:notifications.view');
     Route::post('notifications/read-all', [NotificationController::class, 'markAllRead'])->middleware('permission:notifications.view');
+    Route::post('notifications/mark-all-read', [NotificationController::class, 'markAllRead'])->middleware('permission:notifications.view');
     Route::get('notifications/preferences', [NotificationController::class, 'preferences'])->middleware('permission:notifications.preferences,notifications.view');
     Route::put('notifications/preferences', [NotificationController::class, 'updatePreferences'])->middleware('permission:notifications.preferences');
     Route::get('notifications/fallback', [NotificationController::class, 'fallback'])->middleware('permission:notifications.providers,notifications.view');
@@ -1152,6 +1156,41 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('reports/export',            [DeliveryController::class, 'exportReport'])->middleware('permission:delivery.reports.export');
     });
 
+    /* -------------------------- Customer & Invoice Analytics ------------------------ */
+    Route::prefix('analytics')->group(function () {
+        Route::get('filters/options', [AnalyticsController::class, 'filterOptions'])->middleware('permission:analytics.view,analytics.customers.view,analytics.invoices.view');
+        Route::get('presets', [AnalyticsController::class, 'listPresets'])->middleware('permission:analytics.view,analytics.customers.view,analytics.invoices.view');
+        Route::post('presets', [AnalyticsController::class, 'savePreset'])->middleware('permission:analytics.view,analytics.customers.view,analytics.invoices.view');
+        Route::delete('presets/{presetId}', [AnalyticsController::class, 'deletePreset'])->whereNumber('presetId')->middleware('permission:analytics.view,analytics.customers.view,analytics.invoices.view');
+
+        // Customer & Returning Customer Intelligence
+        Route::get('customers/overview', [AnalyticsController::class, 'customerOverview'])->middleware('permission:analytics.customers.view,analytics.view');
+        Route::get('customers/returning', [AnalyticsController::class, 'returningCustomers'])->middleware('permission:analytics.customers.returning.view,analytics.customers.view,analytics.view');
+        Route::get('customers/retention', [AnalyticsController::class, 'retention'])->middleware('permission:analytics.customers.retention.view,analytics.customers.view,analytics.view');
+        Route::get('customers/cohorts', [AnalyticsController::class, 'cohorts'])->middleware('permission:analytics.customers.retention.view,analytics.customers.view,analytics.view');
+        Route::get('customers/segments', [AnalyticsController::class, 'segments'])->middleware('permission:analytics.customers.segments.view,analytics.customers.view,analytics.view');
+        Route::get('customers/segment-rules', [AnalyticsController::class, 'getSegmentRules'])->middleware('permission:analytics.customers.segments.view,analytics.view');
+        Route::put('customers/segment-rules', [AnalyticsController::class, 'saveSegmentRules'])->middleware('permission:analytics.customers.segments.view,settings.update');
+        Route::get('customers/purchase-history', [AnalyticsController::class, 'purchaseHistoryList'])->middleware('permission:analytics.customers.view,analytics.view');
+        Route::get('customers/follow-up-opportunities', [AnalyticsController::class, 'followUpOpportunities'])->middleware('permission:analytics.customers.view,analytics.view');
+        Route::get('customers/follow-up-tasks', [AnalyticsController::class, 'listFollowUpTasks'])->middleware('permission:analytics.customers.view,analytics.view');
+        Route::post('customers/follow-up-tasks', [AnalyticsController::class, 'createFollowUpTask'])->middleware('permission:analytics.customers.view,customers.manage');
+        Route::patch('customers/follow-up-tasks/{taskId}', [AnalyticsController::class, 'updateFollowUpTask'])->whereNumber('taskId')->middleware('permission:analytics.customers.view,customers.manage');
+        Route::get('customers/{customerId}/purchase-history', [AnalyticsController::class, 'customerPurchaseHistory'])->whereNumber('customerId')->middleware('permission:analytics.customers.view,analytics.view');
+        Route::get('customers/{customerId}/purchase-intelligence', [AnalyticsController::class, 'customerPurchaseIntelligence'])->whereNumber('customerId')->middleware('permission:analytics.customers.view,analytics.view');
+
+        // Invoice Analytics
+        Route::get('invoices/overview', [AnalyticsController::class, 'invoiceOverview'])->middleware('permission:analytics.invoices.view,analytics.view');
+        Route::get('invoices/trends', [AnalyticsController::class, 'invoiceTrends'])->middleware('permission:analytics.invoices.view,analytics.view');
+        Route::get('invoices/payment-analysis', [AnalyticsController::class, 'invoicePaymentAnalysis'])->middleware('permission:analytics.invoices.view,analytics.view');
+
+        // Repeat Purchase Product Intelligence
+        Route::get('products/repeat-purchase', [AnalyticsController::class, 'productRepeatPurchase'])->middleware('permission:analytics.products.repeat_purchase.view,analytics.view');
+
+        // Authenticated Exports
+        Route::post('exports', [AnalyticsController::class, 'export'])->middleware('permission:analytics.export,reports.export');
+    });
+
     /* -------------------------- Wuapi WhatsApp Integration -------------------------- */
     Route::prefix('whatsapp')->group(function () {
         // Settings & Account Management
@@ -1194,5 +1233,27 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('logs', [Fast2SmsController::class, 'getLogs'])->middleware('permission:sms.view,settings.view');
         Route::post('invoices/{invoice}/send', [Fast2SmsController::class, 'sendInvoice'])->middleware('permission:sms.send,invoices.view');
         Route::post('customers/{customer}/send-reminder', [Fast2SmsController::class, 'sendReminder'])->middleware('permission:sms.send,customers.view');
+    });
+
+    /* -------------------------- System Maintenance Mode -------------------------- */
+    Route::prefix('system/maintenance')->group(function () {
+        Route::get('overview', [MaintenanceController::class, 'overview'])
+            ->middleware('permission:system.maintenance.view,system.maintenance.manage');
+        Route::post('enable', [MaintenanceController::class, 'enable'])
+            ->middleware('permission:system.maintenance.enable,system.maintenance.manage');
+        Route::post('disable', [MaintenanceController::class, 'disable'])
+            ->middleware('permission:system.maintenance.disable,system.maintenance.manage');
+        Route::put('config', [MaintenanceController::class, 'updateConfig'])
+            ->middleware('permission:system.maintenance.manage_message,system.maintenance.manage');
+        Route::post('schedules', [MaintenanceController::class, 'createSchedule'])
+            ->middleware('permission:system.maintenance.schedule,system.maintenance.manage');
+        Route::put('schedules/{scheduleId}', [MaintenanceController::class, 'updateSchedule'])
+            ->whereNumber('scheduleId')
+            ->middleware('permission:system.maintenance.schedule,system.maintenance.manage');
+        Route::post('schedules/{scheduleId}/cancel', [MaintenanceController::class, 'cancelSchedule'])
+            ->whereNumber('scheduleId')
+            ->middleware('permission:system.maintenance.schedule,system.maintenance.manage');
+        Route::get('history', [MaintenanceController::class, 'history'])
+            ->middleware('permission:system.maintenance.view_history,system.maintenance.view,system.maintenance.manage');
     });
 });

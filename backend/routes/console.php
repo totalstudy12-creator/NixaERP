@@ -64,3 +64,11 @@ Schedule::command('whatsapp:send-admin-summary')
     ->name('daily-whatsapp-admin-summary')
     ->withoutOverlapping(15)
     ->onOneServer();
+
+// NixaERP Scheduled Maintenance Mode Transitions & Advance Notifications
+Schedule::command('system:maintenance:sync')
+    ->everyMinute()
+    ->timezone('Asia/Kolkata')
+    ->name('system-maintenance-sync')
+    ->withoutOverlapping(5)
+    ->onOneServer();

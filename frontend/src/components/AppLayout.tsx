@@ -5,10 +5,72 @@ import clsx from 'clsx';
 import { Navbar } from './Navbar';
 import { Sidebar } from './Sidebar';
 import { OfflineModal } from './OfflineModal';
+import { useMaintenanceStore } from '../store/maintenance';
+import { useAuthStore } from '../store/auth';
+import { Lock, ShieldAlert, Wrench } from 'lucide-react';
 
 const FloatingVoiceAgent = lazy(() =>
   import('./FloatingVoiceAgent').then((m) => ({ default: m.FloatingVoiceAgent }))
 );
+
+function MaintenanceStatusBanner() {
+  const maintenance = useMaintenanceStore((s) => s.status);
+  const hasBypass = useAuthStore((s) => s.hasPermission('system.maintenance.bypass'));
+  const canManage = useAuthStore((s) =>
+    s.hasAnyPermission(['system.maintenance.view', 'system.maintenance.manage'])
+  );
+
+  if (!maintenance.enabled || maintenance.mode === 'normal') {
+    return null;
+  }
+
+  if (maintenance.mode === 'full' && hasBypass) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/70 bg-amber-50 px-4 py-2 text-xs text-amber-950">
+        <div className="flex items-center gap-2 font-medium">
+          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
+          <span>
+            <strong>Full Maintenance Mode Active</strong> — You are accessing the ERP via authorized administrator bypass.
+          </span>
+        </div>
+        {canManage && (
+          <Link
+            to="/settings?tab=maintenance"
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-900 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-800"
+          >
+            <Wrench className="h-3 w-3" />
+            Manage Maintenance
+          </Link>
+        )}
+      </div>
+    );
+  }
+
+  if (maintenance.mode === 'read_only') {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 bg-indigo-50 px-4 py-2 text-xs text-indigo-950">
+        <div className="flex items-center gap-2 font-medium">
+          <Lock className="h-4 w-4 shrink-0 text-indigo-600" />
+          <span>
+            <strong>Read-Only Maintenance Mode</strong> — Viewing is permitted; creating, editing, and deleting records is temporarily disabled
+            {hasBypass ? ' for standard staff (your bypass is active).' : '.'}
+          </span>
+        </div>
+        {canManage && (
+          <Link
+            to="/settings?tab=maintenance"
+            className="inline-flex items-center gap-1 rounded-lg bg-indigo-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-600"
+          >
+            <Wrench className="h-3 w-3" />
+            Manage
+          </Link>
+        )}
+      </div>
+    );
+  }
+
+  return null;
+}
 
 export function AppLayout() {
   const location = useLocation();
@@ -43,6 +105,7 @@ export function AppLayout() {
           )}
         >
           <main className="flex-1 w-full min-w-0">
+            <MaintenanceStatusBanner />
             <Suspense
               fallback={
                 <div className="flex min-h-[400px] items-center justify-center">

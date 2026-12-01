@@ -58,6 +58,7 @@ export function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModalProps) {
       { title: 'Payments', path: '/payments', icon: DollarSign, permission: 'payments.view' },
       { title: 'Bank & Cash', path: '/bank-cash', icon: DollarSign, permission: 'accounts.view' },
       { title: 'Reports & Analytics', path: '/reports', icon: Activity, permission: 'reports.view' },
+      { title: 'Customer & Invoice Analytics', path: '/analytics/customer-invoice', icon: Activity, permission: 'analytics.view' },
       { title: 'Attendance', path: '/attendance', icon: Calendar, permission: 'attendance.view' },
       { title: 'Employees', path: '/employees', icon: Users, permission: 'employees.view' },
       { title: 'Payroll', path: '/payroll', icon: DollarSign, permission: 'payroll.view' },

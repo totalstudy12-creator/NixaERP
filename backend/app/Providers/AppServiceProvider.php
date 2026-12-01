@@ -185,6 +185,13 @@ class AppServiceProvider extends ServiceProvider
         Supplier::observe(AuditModelObserver::class);
         Payment::observe(AuditModelObserver::class);
         Quotation::observe(AuditModelObserver::class);
+
+        // Invalidate isolated analytics cache epoch on financial/customer mutations
+        $bumpAnalytics = fn () => \App\Services\Analytics\AnalyticsCacheService::bumpVersion();
+        foreach ([Invoice::class, Payment::class, \App\Models\SalesReturn::class, Customer::class, Product::class] as $modelClass) {
+            $modelClass::saved($bumpAnalytics);
+            $modelClass::deleted($bumpAnalytics);
+        }
     }
 
     /**

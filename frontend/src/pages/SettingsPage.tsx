@@ -52,7 +52,8 @@ import { ConnectedAppsSettings } from '../features/apps/ConnectedAppsSettings';
 import { UserBanManagement } from '../features/security/UserBanManagement';
 import { WhatsAppIntegrationSettings } from '../features/whatsapp/WhatsAppIntegrationSettings';
 import { Fast2SmsSettings } from '../features/sms/Fast2SmsSettings';
-import { FiSmartphone } from 'react-icons/fi';
+import { MaintenanceControlPanel } from '../components/settings/MaintenanceControlPanel';
+import { FiSmartphone, FiTool } from 'react-icons/fi';
 import { useAuthStore } from '../store/auth';
 import { getCronHealth, type CronTask } from '../services/healthService';
 import { playSpeech, playAudioBase64, primeSpeechEngine } from '../utils/audioSpeech';
@@ -120,7 +121,7 @@ interface WhatsAppConnectionStatus {
   last_error?: string | null;
 }
 
-type ActiveTab = 'settings' | 'providers' | 'printer' | 'applications' | 'api' | 'ai' | 'security' | 'operations' | 'whatsapp' | 'sms';
+type ActiveTab = 'settings' | 'providers' | 'printer' | 'applications' | 'api' | 'ai' | 'security' | 'operations' | 'whatsapp' | 'sms' | 'maintenance';
 
 interface AiConfig {
   provider: 'gemini';
@@ -449,6 +450,14 @@ export function SettingsPage() {
   const canLogoutWhatsApp = can(['notifications.whatsapp.logout', 'notifications.providers']);
   const canWhatsAppView = can('whatsapp.view') || can('whatsapp.manage_settings') || canViewSettings;
   const canSmsView = can('sms.view') || can('sms.manage_settings') || canViewSettings;
+  const canMaintenanceView = can([
+    'system.maintenance.view',
+    'system.maintenance.manage',
+    'system.maintenance.enable',
+    'system.maintenance.disable',
+    'system.maintenance.schedule',
+    'system.maintenance.view_history',
+  ]);
 
   // ---------------------------------------------------------------------------
   // General settings state
@@ -1234,8 +1243,9 @@ export function SettingsPage() {
     if (canViewProviders) tabs.push('providers');
     if (canWhatsAppView) tabs.push('whatsapp');
     if (canSmsView) tabs.push('sms');
+    if (canMaintenanceView) tabs.push('maintenance');
     return tabs;
-  }, [canViewSettings, canPrinterView, canAiView, canApiView, canSecurityView, canViewScheduledJobs, canViewProviders, canWhatsAppView, canSmsView]);
+  }, [canViewSettings, canPrinterView, canAiView, canApiView, canSecurityView, canViewScheduledJobs, canViewProviders, canWhatsAppView, canSmsView, canMaintenanceView]);
 
   useEffect(() => {
     const tabParam = searchParams.get('tab');
@@ -2012,6 +2022,22 @@ export function SettingsPage() {
             >
               <FiSmartphone size={13} />
               <span>Fast2SMS</span>
+            </button>
+          )}
+
+          {availableTabs.includes('maintenance') && (
+            <button
+              type="button"
+              onClick={() => switchTab('maintenance')}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition-all sm:text-sm ${
+                activeTab === 'maintenance'
+                  ? 'bg-rose-700 text-white shadow-md'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+              title="System Maintenance Mode, Scheduling, Bypass RBAC & Audit History"
+            >
+              <FiTool size={13} />
+              <span>Maintenance Mode</span>
             </button>
           )}
         </div>
@@ -3506,6 +3532,10 @@ export function SettingsPage() {
 
       {activeTab === 'sms' && (
         <Fast2SmsSettings />
+      )}
+
+      {activeTab === 'maintenance' && canMaintenanceView && (
+        <MaintenanceControlPanel />
       )}
 
       {/* ADD SETTING MODAL */}

@@ -175,9 +175,26 @@ const rawMenuSections: MenuSection[] = [
     ],
   },
   {
+    title: 'Analytics',
+    items: [
+      {
+        icon: FiBarChart2,
+        label: 'Customer & Invoice Analytics',
+        path: '/analytics/customer-invoice',
+        permissions: ['analytics.view', 'analytics.customers.view', 'analytics.invoices.view'],
+      },
+      {
+        icon: FiTrendingUp,
+        label: 'Demand Intelligence',
+        path: '/analytics/demand-intelligence',
+        permissions: ['demand_intelligence.view', 'dashboard.view', 'view dashboard'],
+        badge: 'AI',
+      },
+    ],
+  },
+  {
     title: 'Extensions & AI',
     items: [
-      { icon: FiTrendingUp, label: 'Demand Intelligence', path: '/analytics/demand-intelligence', permissions: ['demand_intelligence.view', 'dashboard.view', 'view dashboard'], badge: 'AI' },
       { icon: FiBookOpen, label: 'Marketing', path: '/marketing', permissions: ['marketing.view', 'view marketing dashboard'] },
       { icon: FiCpu, label: 'Automation', path: '/automation', permissions: ['settings.view', 'view settings'] },
       { icon: FiShield, label: 'Security', path: '/security', permissions: ['security.view', 'view security'] },

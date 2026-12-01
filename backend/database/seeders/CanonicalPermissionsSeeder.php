@@ -163,6 +163,9 @@ class CanonicalPermissionsSeeder extends Seeder
             'products.view',
             'view orders',
             'create orders',
+            'analytics.view',
+            'analytics.customers.view',
+            'analytics.products.repeat_purchase.view',
         ], $crmCommon);
 
         $salesManager = array_merge($salesCommon, [
@@ -186,6 +189,17 @@ class CanonicalPermissionsSeeder extends Seeder
             'demand_intelligence.view',
             'demand_intelligence.forecast.view',
             'demand_intelligence.customer.view',
+            'analytics.view',
+            'analytics.customers.view',
+            'analytics.customers.returning.view',
+            'analytics.customers.retention.view',
+            'analytics.customers.segments.view',
+            'analytics.customers.financials.view',
+            'analytics.invoices.view',
+            'analytics.products.repeat_purchase.view',
+            'analytics.salesperson.performance.view',
+            'analytics.branch.performance.view',
+            'analytics.export',
         ]);
 
         $purchaseCommon = [
@@ -313,6 +327,17 @@ class CanonicalPermissionsSeeder extends Seeder
             'reports.purchases.view',
             'reports.export',
             'reports.print',
+            'analytics.view',
+            'analytics.customers.view',
+            'analytics.customers.returning.view',
+            'analytics.customers.retention.view',
+            'analytics.customers.segments.view',
+            'analytics.customers.financials.view',
+            'analytics.invoices.view',
+            'analytics.products.repeat_purchase.view',
+            'analytics.salesperson.performance.view',
+            'analytics.branch.performance.view',
+            'analytics.export',
         ];
 
         $hrCommon = [
@@ -432,6 +457,17 @@ class CanonicalPermissionsSeeder extends Seeder
                     'reports.purchases.view',
                     'reports.inventory.view',
                     'reports.export',
+                    'analytics.view',
+                    'analytics.customers.view',
+                    'analytics.customers.returning.view',
+                    'analytics.customers.retention.view',
+                    'analytics.customers.segments.view',
+                    'analytics.customers.financials.view',
+                    'analytics.invoices.view',
+                    'analytics.products.repeat_purchase.view',
+                    'analytics.salesperson.performance.view',
+                    'analytics.branch.performance.view',
+                    'analytics.export',
                 ]
             )),
             [

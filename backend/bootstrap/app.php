@@ -22,10 +22,15 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\ApiMonitoringMiddleware::class,
         ]);
 
+        $middleware->api(append: [
+            \App\Http\Middleware\EnforceMaintenanceMode::class,
+        ]);
+
         $middleware->alias([
-            'role'             => \App\Http\Middleware\CheckRole::class,
-            'permission'       => \App\Http\Middleware\CheckPermission::class,
-            'biometric.device' => \App\Http\Middleware\AuthenticateBiometricDevice::class,
+            'role'                => \App\Http\Middleware\CheckRole::class,
+            'permission'          => \App\Http\Middleware\CheckPermission::class,
+            'biometric.device'    => \App\Http\Middleware\AuthenticateBiometricDevice::class,
+            'maintenance.enforce' => \App\Http\Middleware\EnforceMaintenanceMode::class,
         ]);
     })
 

@@ -4,6 +4,8 @@ import { useEffect, lazy, Suspense } from 'react';
 import { LoginPage } from './pages/LoginPage';
 import { PageTemplate } from './pages/PageTemplate';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { MaintenancePage } from './pages/MaintenancePage';
+import { useMaintenanceStore } from './store/maintenance';
 
 // Code-split routes with React.lazy
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
@@ -46,6 +48,10 @@ const DealersPage = lazy(() => import('./pages/DealersPage').then((m) => ({ defa
 const SuppliersPage = lazy(() => import('./pages/SuppliersPage').then((m) => ({ default: m.SuppliersPage })));
 const AIAssistantPage = lazy(() => import('./pages/AIAssistantPage').then((m) => ({ default: m.AIAssistantPage })));
 const DemandIntelligencePage = lazy(() => import('./pages/DemandIntelligencePage'));
+const CustomerInvoiceAnalyticsPage = lazy(() => import('./pages/CustomerInvoiceAnalyticsPage'));
+const CustomerPurchaseIntelligence = lazy(() =>
+  import('./components/analytics/CustomerPurchaseIntelligence').then((m) => ({ default: m.CustomerPurchaseIntelligence }))
+);
 const CreateInvoicePage = lazy(() => import('./pages/CreateInvoicePage').then((m) => ({ default: m.CreateInvoicePage })));
 const BankCashPage = lazy(() => import('./pages/BankCashPage').then((m) => ({ default: m.BankCashPage })));
 const CashDrawerPage = lazy(() => import('./pages/CashDrawerPage').then((m) => ({ default: m.CashDrawerPage })));
@@ -135,6 +141,20 @@ function AuthBootstrap() {
       cancelled = true;
     };
   }, [token, setUser, setLoadingUser, logout]);
+
+  return null;
+}
+
+function MaintenanceBootstrap() {
+  const fetchStatus = useMaintenanceStore((s) => s.fetchStatus);
+
+  useEffect(() => {
+    void fetchStatus();
+    const intervalId = window.setInterval(() => {
+      void fetchStatus();
+    }, 30000);
+    return () => window.clearInterval(intervalId);
+  }, [fetchStatus]);
 
   return null;
 }
@@ -359,6 +379,16 @@ const protectedRoutes: ProtectedRouteDef[] = [
   /* AI & Demand Intelligence */
   { path: 'ai-assistant', element: <AIAssistantPage />, permissions: ['view ai assistant insights'] },
   {
+    path: 'analytics/customer-invoice',
+    element: <CustomerInvoiceAnalyticsPage />,
+    permissions: ['analytics.view', 'analytics.customers.view', 'analytics.invoices.view'],
+  },
+  {
+    path: 'analytics/customer-invoice/customer/:customerId',
+    element: <CustomerPurchaseIntelligence />,
+    permissions: ['analytics.view', 'analytics.customers.view'],
+  },
+  {
     path: 'analytics/demand-intelligence',
     element: <DemandIntelligencePage />,
     permissions: ['demand_intelligence.view', 'dashboard.view', 'view dashboard'],
@@ -511,6 +541,7 @@ function App() {
     <BrowserRouter>
       {/* Populates the RBAC store with /me on every mount / token change */}
       <AuthBootstrap />
+      <MaintenanceBootstrap />
 
       <Suspense
         fallback={
@@ -521,6 +552,7 @@ function App() {
       >
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route path="/maintenance" element={<MaintenancePage />} />
           <Route path="/public/invoice/:token" element={<PublicInvoiceViewPage />} />
 
           <Route

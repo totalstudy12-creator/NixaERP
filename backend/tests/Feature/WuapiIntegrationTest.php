@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Company;
 use App\Models\Customer;
 use App\Models\Invoice;
+use App\Models\Payment;
 use App\Models\Setting;
 use App\Models\User;
 use App\Models\WhatsAppAccount;
@@ -402,5 +403,264 @@ class WuapiIntegrationTest extends TestCase
         $response->assertOk();
         $this->assertNull(Setting::where('key', 'whatsapp_wuapi_api_key')->first());
         $this->assertNull(Setting::where('key', 'whatsapp_wuapi_webhook_secret')->first());
+    }
+
+    public function test_send_customer_ledger_statement_with_payments_succeeds(): void
+    {
+        Http::fake([
+            'https://api.wuapi.dev/v1/uploads' => Http::response([
+                'data' => [
+                    'id'       => 'upl_ledger_123',
+                    'filename' => 'Statement.pdf',
+                ],
+            ], 200),
+            'https://api.wuapi.dev/v1/messages' => Http::response([
+                'data' => [
+                    'id'     => 'msg_wuapi_ledger_888',
+                    'status' => 'queued',
+                ],
+            ], 200),
+        ]);
+
+        $customer = Customer::create([
+            'company_id'              => $this->company->id,
+            'name'                    => 'Vikas Gupta',
+            'phone'                   => '9876543219',
+            'whatsapp_number'         => '919876543219',
+            'whatsapp_consent_status' => 'opted_in',
+            'opening_balance'         => 1000.00,
+            'outstanding_amount'      => 6000.00,
+        ]);
+
+        WhatsAppAccount::create([
+            'company_id' => $this->company->id,
+            'account_id' => 'acc_test_ldg',
+            'name'       => 'Default Account',
+            'status'     => 'ready',
+            'is_active'  => true,
+            'is_default' => true,
+        ]);
+
+        Setting::updateOrCreate(
+            ['key' => 'whatsapp_wuapi_api_key'],
+            ['value' => Crypt::encryptString('wu_live_fake_key_ldg'), 'group' => 'whatsapp']
+        );
+
+        Invoice::create([
+            'company_id'    => $this->company->id,
+            'invoice_no'    => 'INV-202611-0099',
+            'customer_id'   => $customer->id,
+            'customer_name' => $customer->name,
+            'total_amount'  => 10000.00,
+            'status'        => 'unpaid',
+            'invoice_date'  => '2026-11-05',
+            'due_date'      => '2026-11-20',
+        ]);
+
+        Payment::create([
+            'company_id'        => $this->company->id,
+            'customer_id'       => $customer->id,
+            'payment_direction' => 'inward',
+            'payment_method'    => 'bank_transfer',
+            'amount'            => 5000.00,
+            'transaction_date'  => '2026-11-10',
+            'reference_no'      => 'REC-202611-01',
+            'status'            => 'completed',
+        ]);
+
+        $response = $this->postJson("/api/whatsapp/customers/{$customer->id}/send-ledger", [
+            'start_date' => '2026-11-01',
+            'end_date'   => '2026-11-30',
+        ]);
+
+        $response->assertOk();
+        $response->assertJson([
+            'success' => true,
+        ]);
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'category'       => 'ledger',
+            'reference_type' => 'customer',
+            'reference_id'   => $customer->id,
+            'message_id'     => 'msg_wuapi_ledger_888',
+            'status'         => 'sent',
+        ]);
+    }
+
+    public function test_save_settings_normalizes_and_clears_multiple_admin_briefing_numbers(): void
+    {
+        $response = $this->postJson('/api/whatsapp/settings', [
+            'auto_admin_summary' => true,
+            'admin_numbers'      => '9876543210, +91 98765 43210, 09812345678',
+        ]);
+
+        $response->assertOk();
+        $response->assertJson([
+            'success'            => true,
+            'admin_numbers'      => '919876543210, 919812345678',
+            'admin_numbers_list' => ['919876543210', '919812345678'],
+        ]);
+
+        $getResponse = $this->getJson('/api/whatsapp/settings');
+        $getResponse->assertOk();
+        $getResponse->assertJson([
+            'success'  => true,
+            'settings' => [
+                'auto_admin_summary' => true,
+                'admin_numbers'      => '919876543210, 919812345678',
+                'admin_numbers_list' => ['919876543210', '919812345678'],
+            ],
+        ]);
+
+        // Clearing admin numbers explicitly should empty them without resetting auto_admin_summary
+        $clearResponse = $this->postJson('/api/whatsapp/settings', [
+            'admin_numbers_list' => [],
+        ]);
+        $clearResponse->assertOk();
+        $clearResponse->assertJson([
+            'success'            => true,
+            'admin_numbers'      => '',
+            'admin_numbers_list' => [],
+        ]);
+
+        $afterClear = $this->getJson('/api/whatsapp/settings');
+        $afterClear->assertJson([
+            'settings' => [
+                'auto_admin_summary' => true,
+                'admin_numbers'      => '',
+                'admin_numbers_list' => [],
+            ],
+        ]);
+    }
+
+    public function test_broadcast_admin_summary_dispatches_to_multiple_numbers(): void
+    {
+        Http::fake([
+            'https://api.wuapi.dev/v1/messages' => Http::response([
+                'data' => [
+                    'id'     => 'msg_wuapi_admin_101',
+                    'status' => 'queued',
+                ],
+            ], 200),
+        ]);
+
+        WhatsAppAccount::create([
+            'company_id' => $this->company->id,
+            'account_id' => 'acc_test_adm',
+            'name'       => 'Default Account',
+            'status'     => 'ready',
+            'is_active'  => true,
+            'is_default' => true,
+        ]);
+
+        Setting::updateOrCreate(
+            ['key' => 'whatsapp_wuapi_api_key'],
+            ['value' => Crypt::encryptString('wu_live_fake_key_adm'), 'group' => 'whatsapp']
+        );
+        Setting::updateOrCreate(
+            ['key' => 'whatsapp_admin_numbers'],
+            ['value' => '919876543210, 919812345678', 'group' => 'whatsapp']
+        );
+
+        $today = now('Asia/Kolkata')->format('Y-m-d');
+        $customer = Customer::create([
+            'company_id' => $this->company->id,
+            'name'       => 'Briefing Customer',
+            'phone'      => '9876500001',
+        ]);
+
+        Invoice::create([
+            'company_id'    => $this->company->id,
+            'invoice_no'    => 'INV-BRIEF-001',
+            'customer_id'   => $customer->id,
+            'customer_name' => $customer->name,
+            'total_amount'  => 25000.00,
+            'status'        => 'paid',
+            'invoice_date'  => $today,
+        ]);
+
+        Payment::create([
+            'company_id'        => $this->company->id,
+            'customer_id'       => $customer->id,
+            'payment_direction' => 'inward',
+            'payment_method'    => 'upi',
+            'amount'            => 12500.00,
+            'transaction_date'  => $today,
+            'status'            => 'completed',
+        ]);
+
+        $response = $this->postJson('/api/whatsapp/admin-summary/broadcast');
+
+        $response->assertOk();
+        $response->assertJson([
+            'success' => true,
+            'data'    => [
+                'status'     => 'completed',
+                'dispatched' => 2,
+                'failed'     => 0,
+                'recipients' => 2,
+            ],
+        ]);
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'category'  => 'admin_summary',
+            'to_number' => '919876543210',
+            'status'    => 'sent',
+        ]);
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'category'  => 'admin_summary',
+            'to_number' => '919812345678',
+            'status'    => 'sent',
+        ]);
+    }
+
+    public function test_manual_whatsapp_send_supports_multiple_numbers(): void
+    {
+        Http::fake([
+            'https://api.wuapi.dev/v1/messages' => Http::response([
+                'data' => [
+                    'id'     => 'msg_wuapi_bulk_202',
+                    'status' => 'queued',
+                ],
+            ], 200),
+        ]);
+
+        WhatsAppAccount::create([
+            'company_id' => $this->company->id,
+            'account_id' => 'acc_test_bulk',
+            'name'       => 'Default Account',
+            'status'     => 'ready',
+            'is_active'  => true,
+            'is_default' => true,
+        ]);
+
+        Setting::updateOrCreate(
+            ['key' => 'whatsapp_wuapi_api_key'],
+            ['value' => Crypt::encryptString('wu_live_fake_key_bulk'), 'group' => 'whatsapp']
+        );
+
+        $response = $this->postJson('/api/whatsapp/messages/send', [
+            'to_numbers' => ['9876543210', '+91 98123 45678', '919876543210'],
+            'text'       => 'Urgent dispatch update for all managers.',
+        ]);
+
+        $response->assertOk();
+        $response->assertJson([
+            'success'    => true,
+            'dispatched' => 2,
+            'failed'     => 0,
+            'recipients' => 2,
+        ]);
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'category'  => 'manual',
+            'to_number' => '919876543210',
+            'status'    => 'sent',
+        ]);
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'category'  => 'manual',
+            'to_number' => '919812345678',
+            'status'    => 'sent',
+        ]);
     }
 }

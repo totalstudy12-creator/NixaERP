@@ -27,10 +27,52 @@ import {
   FiSettings,
   FiLifeBuoy,
   FiShield,
+  FiPhone,
+  FiX,
+  FiUsers,
 } from 'react-icons/fi';
+
+const normalizePhoneToken = (raw: string): string => {
+  const clean = raw.replace(/[^0-9]/g, '');
+  if (clean.length === 10) return `91${clean}`;
+  if (clean.length === 11 && clean.startsWith('0')) return `91${clean.slice(1)}`;
+  return clean;
+};
+
+const parsePhoneList = (input: string): string[] => {
+  const parts = input.split(/[\r\n,;]+/).map((p) => p.trim()).filter(Boolean);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of parts) {
+    const clean = normalizePhoneToken(part);
+    if (clean.length >= 7 && clean.length <= 15 && !seen.has(clean)) {
+      seen.add(clean);
+      result.push(clean);
+    }
+  }
+  return result;
+};
 
 export const WhatsAppIntegrationSettings: React.FC = () => {
   const [subTab, setSubTab] = useState<'overview' | 'accounts' | 'automations' | 'outbox'>('overview');
+
+  // Sync Accounts Handler
+  const [syncingAccounts, setSyncingAccounts] = useState(false);
+  const handleSyncAccounts = async () => {
+    setSyncingAccounts(true);
+    try {
+      const res = await apiClient.syncWhatsAppAccounts();
+      if (res.data?.success) {
+        showToast(res.data.message || 'Accounts synchronized with Wuapi successfully.');
+        await loadAccounts();
+      }
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Failed to sync accounts';
+      showToast(msg, 'error');
+    } finally {
+      setSyncingAccounts(false);
+    }
+  };
 
   // Settings State
   const [settings, setSettings] = useState<WhatsAppSettings | null>(null);
@@ -70,8 +112,21 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
   // Quick Send Modal
   const [showQuickSendModal, setShowQuickSendModal] = useState(false);
   const [quickSendPhone, setQuickSendPhone] = useState('');
+  const [quickSendNumbers, setQuickSendNumbers] = useState<string[]>([]);
   const [quickSendText, setQuickSendText] = useState('');
   const [quickSending, setQuickSending] = useState(false);
+  const [quickSendResults, setQuickSendResults] = useState<Array<{ phone: string; status: string; error?: string | null }> | null>(null);
+
+  // Daily Executive Business Briefing Multi-Number State
+  const [adminNumbersList, setAdminNumbersList] = useState<string[]>([]);
+  const [newAdminPhone, setNewAdminPhone] = useState('');
+  const [sendingAdminDigest, setSendingAdminDigest] = useState(false);
+  const [adminDigestResult, setAdminDigestResult] = useState<{
+    dispatched: number;
+    failed: number;
+    recipients: number;
+    results?: Array<{ phone: string; status: string; error?: string | null }>;
+  } | null>(null);
 
   // Copied indicator
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -102,10 +157,18 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
     try {
       const res = await apiClient.getWhatsAppSettings();
       if (res.data?.success && res.data.settings) {
-        setSettings(res.data.settings);
-        // Do NOT auto-fill input fields with masked asterisks or credentials
-        setApiKeyInput('');
-        setWebhookSecretInput('');
+        const s = res.data.settings;
+        setSettings(s);
+        const parsedAdmins = Array.isArray(s.admin_numbers_list)
+          ? s.admin_numbers_list
+          : parsePhoneList(s.admin_numbers || '');
+        setAdminNumbersList(parsedAdmins);
+        if (s.api_key_masked || s.api_key) {
+          setApiKeyInput(s.api_key_masked || s.api_key || '');
+        }
+        if (s.webhook_secret_masked || s.webhook_secret) {
+          setWebhookSecretInput(s.webhook_secret_masked || s.webhook_secret || '');
+        }
       }
     } catch (e: unknown) {
       console.error('Failed to load WhatsApp settings', e);
@@ -193,15 +256,23 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
   const handleSaveSettings = async (overrides: Partial<WhatsAppSettings> = {}) => {
     setSavingSettings(true);
     try {
+      const trimmedKey = apiKeyInput.trim();
+      const trimmedSecret = webhookSecretInput.trim();
+      const nextAdminList = overrides.admin_numbers_list
+        ?? (typeof overrides.admin_numbers === 'string'
+          ? parsePhoneList(overrides.admin_numbers)
+          : adminNumbersList);
+
       const payload: Record<string, unknown> = {
-        api_key: apiKeyInput.trim() ? apiKeyInput.trim() : undefined,
-        webhook_secret: webhookSecretInput.trim() ? webhookSecretInput.trim() : undefined,
+        api_key: (trimmedKey && !trimmedKey.includes('•')) ? trimmedKey : undefined,
+        webhook_secret: (trimmedSecret && !trimmedSecret.includes('•')) ? trimmedSecret : undefined,
         emergency_stop: overrides.emergency_stop ?? settings?.emergency_stop ?? false,
         auto_send_invoices: overrides.auto_send_invoices ?? settings?.auto_send_invoices ?? false,
         auto_send_reminders: overrides.auto_send_reminders ?? settings?.auto_send_reminders ?? false,
         auto_send_receipts: overrides.auto_send_receipts ?? settings?.auto_send_receipts ?? false,
         auto_admin_summary: overrides.auto_admin_summary ?? settings?.auto_admin_summary ?? false,
-        admin_numbers: overrides.admin_numbers ?? settings?.admin_numbers ?? '',
+        admin_numbers: nextAdminList.join(', '),
+        admin_numbers_list: nextAdminList,
         reminder_min_amount: overrides.reminder_min_amount ?? settings?.reminder_min_amount ?? 100,
         proxy_country: overrides.proxy_country ?? settings?.proxy_country ?? 'IN',
         proxy_city: overrides.proxy_city ?? settings?.proxy_city ?? 'mumbai',
@@ -334,22 +405,131 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
     }
   };
 
+  // Daily Executive Business Briefing Multi-Number Handlers
+  const handleAddAdminNumbers = async () => {
+    const incoming = parsePhoneList(newAdminPhone);
+    if (incoming.length === 0) {
+      showToast('Please enter a valid 10-15 digit WhatsApp phone number.', 'error');
+      return;
+    }
+    const merged = Array.from(new Set([...adminNumbersList, ...incoming]));
+    setAdminNumbersList(merged);
+    setNewAdminPhone('');
+    await handleSaveSettings({
+      admin_numbers_list: merged,
+      admin_numbers: merged.join(', '),
+    });
+  };
+
+  const handleRemoveAdminNumber = async (phoneToRemove: string) => {
+    const updated = adminNumbersList.filter((num) => num !== phoneToRemove);
+    setAdminNumbersList(updated);
+    await handleSaveSettings({
+      admin_numbers_list: updated,
+      admin_numbers: updated.join(', '),
+    });
+  };
+
+  const handleClearAdminNumbers = async () => {
+    setAdminNumbersList([]);
+    setAdminDigestResult(null);
+    await handleSaveSettings({
+      admin_numbers_list: [],
+      admin_numbers: '',
+    });
+  };
+
+  const handleBroadcastAdminSummary = async () => {
+    const pending = parsePhoneList(newAdminPhone);
+    const combined = Array.from(new Set([...adminNumbersList, ...pending]));
+
+    if (combined.length === 0) {
+      showToast('Please add at least one WhatsApp phone number for the executive briefing.', 'error');
+      return;
+    }
+
+    setSendingAdminDigest(true);
+    setAdminDigestResult(null);
+    try {
+      if (pending.length > 0) {
+        setAdminNumbersList(combined);
+        setNewAdminPhone('');
+        await handleSaveSettings({
+          admin_numbers_list: combined,
+          admin_numbers: combined.join(', '),
+        });
+      }
+
+      const res = await apiClient.broadcastWhatsAppAdminSummary({
+        phone_numbers: combined,
+      });
+      if (res.data?.data) {
+        setAdminDigestResult(res.data.data);
+      }
+      showToast(res.data?.message || `Executive briefing sent to ${combined.length} recipient(s)!`);
+      loadOutbox();
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Broadcast failed';
+      showToast(msg, 'error');
+    } finally {
+      setSendingAdminDigest(false);
+    }
+  };
+
+  // Quick Send Multi-Number Handlers
+  const handleAddQuickSendNumbers = () => {
+    const incoming = parsePhoneList(quickSendPhone);
+    if (incoming.length === 0) {
+      showToast('Please enter valid phone number(s) (e.g. 9876543210 or 919876543210).', 'error');
+      return;
+    }
+    setQuickSendNumbers((prev) => Array.from(new Set([...prev, ...incoming])));
+    setQuickSendPhone('');
+  };
+
+  const handleRemoveQuickSendNumber = (phoneToRemove: string) => {
+    setQuickSendNumbers((prev) => prev.filter((num) => num !== phoneToRemove));
+  };
+
+  const handleUseBriefingNumbersForQuickSend = () => {
+    if (adminNumbersList.length === 0) {
+      showToast('No executive briefing numbers configured yet.', 'error');
+      return;
+    }
+    setQuickSendNumbers((prev) => Array.from(new Set([...prev, ...adminNumbersList])));
+  };
+
   // Quick Send
   const handleQuickSend = async () => {
-    if (!quickSendPhone.trim() || !quickSendText.trim()) {
-      showToast('Please enter a phone number and message.', 'error');
+    const pending = parsePhoneList(quickSendPhone);
+    const targets = Array.from(new Set([...quickSendNumbers, ...pending]));
+
+    if (targets.length === 0) {
+      showToast('Please enter or add at least one valid phone number.', 'error');
+      return;
+    }
+    if (!quickSendText.trim()) {
+      showToast('Please enter a message.', 'error');
       return;
     }
     setQuickSending(true);
+    setQuickSendResults(null);
     try {
       const res = await apiClient.sendWhatsAppManualMessage({
-        to_number: quickSendPhone.trim(),
+        to_numbers: targets,
         text: quickSendText.trim(),
       });
       if (res.data?.success) {
-        showToast('Message sent successfully!');
-        setShowQuickSendModal(false);
-        setQuickSendText('');
+        showToast(res.data?.message || `Message sent to ${targets.length} recipient(s)!`);
+        if (Array.isArray(res.data?.results) && (res.data?.failed ?? 0) > 0) {
+          setQuickSendResults(res.data.results);
+        } else {
+          setShowQuickSendModal(false);
+          setQuickSendPhone('');
+          setQuickSendNumbers([]);
+          setQuickSendText('');
+          setQuickSendResults(null);
+        }
         loadOutbox();
       }
     } catch (e: unknown) {
@@ -566,8 +746,8 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
                   {settings?.is_configured ? (
                     <div className="mt-1 flex items-center gap-2">
                       <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">
-                        <FiShield size={13} className="text-emerald-600 dark:text-emerald-400" />
-                        Active key configured (Stored encrypted at rest)
+                        <FiCheck size={13} className="text-emerald-600 dark:text-emerald-400" />
+                        Active key saved: <span className="font-mono">{settings.api_key_masked || settings.api_key || '••••••••••••••••'}</span>
                       </span>
                     </div>
                   ) : (
@@ -613,11 +793,11 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Webhook Signing Secret (HMAC-SHA256)
                   </label>
-                  {settings?.webhook_secret_masked ? (
+                  {(settings?.webhook_secret_masked || settings?.webhook_secret) ? (
                     <div className="mt-1 flex items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800">
-                        <FiShield size={13} className="text-emerald-600 dark:text-emerald-400" />
-                        Active secret configured (Stored encrypted at rest)
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
+                        <FiCheck size={13} className="text-slate-500 dark:text-slate-400" />
+                        Active secret saved: <span className="font-mono">{settings.webhook_secret_masked || settings.webhook_secret}</span>
                       </span>
                     </div>
                   ) : (
@@ -784,6 +964,12 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
                   <span className="text-slate-500">Executive Summary</span>
                   <span className="font-semibold text-slate-900 dark:text-white">Daily 08:30 PM IST</span>
                 </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-500">Briefing Recipients</span>
+                  <span className={`font-semibold ${adminNumbersList.length > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                    {adminNumbersList.length > 0 ? `${adminNumbersList.length} Number(s)` : 'None Configured'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -800,14 +986,25 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
                 Connect your physical WhatsApp or WhatsApp Business numbers using QR code or 8-digit phone pairing.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowAddAccountModal(true)}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSyncAccounts}
+                disabled={syncingAccounts}
+                className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <FiRefreshCw className={syncingAccounts ? 'animate-spin' : ''} size={13} />
+                {syncingAccounts ? 'Syncing…' : 'Sync from Wuapi'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddAccountModal(true)}
               className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-md hover:bg-slate-800 transition dark:bg-emerald-600 dark:hover:bg-emerald-700"
             >
               <FiPlus size={14} />
               Connect New Account
             </button>
+            </div>
           </div>
 
           {/* Accounts Grid */}
@@ -1053,14 +1250,25 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
                 </div>
 
                 {/* Rule 4: Admin Summary */}
-                <div className="space-y-3">
+                <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <div>
-                      <h4 className="text-xs font-bold text-slate-900 dark:text-white">
-                        Daily Executive Business Briefing (08:30 PM IST)
-                      </h4>
-                      <p className="text-xs text-slate-500">
-                        Sends daily sales total, collections, and delivery metrics to owner/management phones.
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-white">
+                          Daily Executive Business Briefing (08:30 PM IST)
+                        </h4>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            settings?.auto_admin_summary
+                              ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          {settings?.auto_admin_summary ? 'Active' : 'Paused'}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Sends daily sales total, collections, and WhatsApp delivery metrics to multiple owner/management phone numbers.
                       </p>
                     </div>
                     <button
@@ -1078,37 +1286,122 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
                     </button>
                   </div>
 
-                  <div>
-                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
-                      Admin WhatsApp Numbers (comma-separated, with country code e.g. 919876543210)
-                    </label>
-                    <div className="mt-1 flex items-center gap-2">
+                  {/* Add Phone Number(s) Control */}
+                  <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-800/40 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        <FiPhone size={12} className="text-emerald-600" />
+                        Add Recipient WhatsApp Number(s) (10-digit or with country code, comma-separated for multiple)
+                      </label>
+                      {adminNumbersList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleClearAdminNumbers}
+                          disabled={savingSettings}
+                          className="text-[11px] font-medium text-rose-600 hover:underline disabled:opacity-50 dark:text-rose-400"
+                        >
+                          Clear All ({adminNumbersList.length})
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <input
                         type="text"
                         name="whatsapp_admin_numbers_field"
                         autoComplete="off"
                         data-lpignore="true"
-                        value={settings?.admin_numbers || ''}
-                        onChange={e => setSettings(s => s ? { ...s, admin_numbers: e.target.value } : null)}
-                        onBlur={() => handleSaveSettings({ admin_numbers: settings?.admin_numbers })}
-                        placeholder="919876543210, 919812345678"
-                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const res = await apiClient.broadcastWhatsAppAdminSummary();
-                            showToast(res.data?.message || 'Admin digest sent!');
-                          } catch (e: unknown) {
-                            showToast(e instanceof Error ? e.message : 'Broadcast failed', 'error');
+                        value={newAdminPhone}
+                        onChange={(e) => setNewAdminPhone(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleAddAdminNumbers();
                           }
                         }}
-                        className="shrink-0 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-emerald-600"
-                      >
-                        Send Test Digest
-                      </button>
+                        placeholder="e.g. 9876543210 or 919876543210, 919812345678"
+                        className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleAddAdminNumbers()}
+                          disabled={savingSettings || !newAdminPhone.trim()}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-600 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 transition disabled:opacity-50 dark:border-emerald-500/60 dark:bg-emerald-950/50 dark:text-emerald-300"
+                        >
+                          <FiPlus size={13} />
+                          Add Number
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleBroadcastAdminSummary()}
+                          disabled={sendingAdminDigest || (adminNumbersList.length === 0 && !newAdminPhone.trim())}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition disabled:opacity-50 dark:bg-emerald-600 dark:hover:bg-emerald-700"
+                        >
+                          <FiSend size={12} />
+                          {sendingAdminDigest ? 'Sending...' : 'Send Briefing Now'}
+                        </button>
+                      </div>
                     </div>
+
+                    {/* Configured Multiple Phone Numbers List */}
+                    {adminNumbersList.length > 0 ? (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {adminNumbersList.map((num) => (
+                          <span
+                            key={num}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-mono font-medium text-slate-800 shadow-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            <FiPhone size={11} className="text-emerald-600 dark:text-emerald-400" />
+                            +{num}
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveAdminNumber(num)}
+                              disabled={savingSettings}
+                              title={`Remove +${num}`}
+                              className="ml-0.5 rounded-md p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                            >
+                              <FiX size={12} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                        No phone numbers added yet. Enter a phone number above and click &quot;Add Number&quot; to receive the 08:30 PM IST executive briefing.
+                      </p>
+                    )}
+
+                    {/* Per-Number Broadcast Delivery Status */}
+                    {adminDigestResult && (
+                      <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-700 dark:bg-slate-900">
+                        <div className="flex items-center justify-between font-semibold text-slate-700 dark:text-slate-200">
+                          <span>Last Briefing Dispatch Result</span>
+                          <span>
+                            {adminDigestResult.dispatched} sent / {adminDigestResult.recipients} total
+                            {adminDigestResult.failed > 0 ? ` (${adminDigestResult.failed} failed)` : ''}
+                          </span>
+                        </div>
+                        {adminDigestResult.results && adminDigestResult.results.length > 0 && (
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {adminDigestResult.results.map((r) => (
+                              <span
+                                key={r.phone}
+                                title={r.error || 'Delivered to WhatsApp queue'}
+                                className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-mono ${
+                                  r.status === 'sent'
+                                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                    : 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                                }`}
+                              >
+                                {r.status === 'sent' ? <FiCheck size={11} /> : <FiXCircle size={11} />}
+                                +{r.phone}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1501,28 +1794,82 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL 3: Quick Send Message */}
+      {/* MODAL 3: Quick Send Message (Single or Multiple Numbers) */}
       {showQuickSendModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">Send WhatsApp Test Message</h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Dispatch an immediate message through your active default WhatsApp session.
-            </p>
+          <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl dark:bg-slate-900">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">Send WhatsApp Notification Message</h3>
+                <p className="mt-1 text-xs text-slate-500">
+                  Send an immediate message to one or multiple WhatsApp numbers through your default active session.
+                </p>
+              </div>
+              {adminNumbersList.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleUseBriefingNumbersForQuickSend}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                >
+                  <FiUsers size={12} />
+                  Use Briefing ({adminNumbersList.length})
+                </button>
+              )}
+            </div>
 
             <div className="mt-4 space-y-4">
               <div>
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Recipient Phone</label>
-                <input
-                  type="text"
-                  name="whatsapp_quick_send_phone_input"
-                  autoComplete="off"
-                  data-lpignore="true"
-                  value={quickSendPhone}
-                  onChange={e => setQuickSendPhone(e.target.value)}
-                  placeholder="e.g. 919876543210 or 10-digit mobile"
-                  className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                />
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Recipient Phone Number(s)
+                </label>
+                <div className="mt-1 flex items-center gap-2">
+                  <input
+                    type="text"
+                    name="whatsapp_quick_send_phone_input"
+                    autoComplete="off"
+                    data-lpignore="true"
+                    value={quickSendPhone}
+                    onChange={(e) => setQuickSendPhone(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddQuickSendNumbers();
+                      }
+                    }}
+                    placeholder="e.g. 9876543210 or 919876543210, 919812345678"
+                    className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddQuickSendNumbers}
+                    disabled={!quickSendPhone.trim()}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <FiPlus size={13} />
+                    Add
+                  </button>
+                </div>
+
+                {quickSendNumbers.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                    {quickSendNumbers.map((num) => (
+                      <span
+                        key={num}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-mono text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        +{num}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveQuickSendNumber(num)}
+                          className="text-slate-400 hover:text-rose-600"
+                          title={`Remove +${num}`}
+                        >
+                          <FiX size={11} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1534,28 +1881,61 @@ export const WhatsAppIntegrationSettings: React.FC = () => {
                   data-lpignore="true"
                   value={quickSendText}
                   onChange={e => setQuickSendText(e.target.value)}
-                  placeholder="Type your message here..."
+                  placeholder="Type your WhatsApp notification message here..."
                   className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
-              <div className="mt-6 flex justify-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowQuickSendModal(false)}
-                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleQuickSend}
-                  disabled={quickSending}
-                  className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  <FiSend size={13} />
-                  {quickSending ? 'Sending...' : 'Send Message'}
-                </button>
+              {quickSendResults && quickSendResults.length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-700 dark:bg-slate-800">
+                  <p className="font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Delivery Breakdown</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {quickSendResults.map((r) => (
+                      <span
+                        key={r.phone}
+                        title={r.error || 'Sent'}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-mono ${
+                          r.status === 'sent'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                            : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                        }`}
+                      >
+                        {r.status === 'sent' ? <FiCheck size={11} /> : <FiXCircle size={11} />}
+                        +{r.phone}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-6 flex items-center justify-between gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+                <span className="text-[11px] text-slate-500">
+                  {(() => {
+                    const total = new Set([...quickSendNumbers, ...parsePhoneList(quickSendPhone)]).size;
+                    return total > 0 ? `Ready to send to ${total} recipient(s)` : 'Enter or add numbers';
+                  })()}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQuickSendModal(false);
+                      setQuickSendResults(null);
+                    }}
+                    className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:text-slate-300"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleQuickSend}
+                    disabled={quickSending}
+                    className="flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-semibold text-white shadow hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <FiSend size={13} />
+                    {quickSending ? 'Sending...' : 'Send Message'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>

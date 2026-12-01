@@ -106,19 +106,25 @@ class WuapiLedgerNotificationService
             ];
         }
 
-        // Payments
+        // Payments (real column in payments table is transaction_date)
         $payments = Payment::where('customer_id', $customer->id)
             ->where('payment_direction', 'inward')
-            ->whereBetween('payment_date', [$startDate, $endDate])
-            ->orderBy('payment_date', 'asc')
+            ->where(function ($q) use ($startDate, $endDate) {
+                $q->whereBetween('transaction_date', [$startDate, $endDate])
+                  ->orWhere(function ($q2) use ($startDate, $endDate) {
+                      $q2->whereNull('transaction_date')
+                         ->whereBetween('created_at', [$startDate . ' 00:00:00', $endDate . ' 23:59:59']);
+                  });
+            })
+            ->orderBy('transaction_date', 'asc')
             ->get();
 
         foreach ($payments as $pay) {
             $amount = (float) $pay->amount;
             $runningBalance -= $amount;
             $entries[] = [
-                'date'            => $pay->payment_date ?? $pay->created_at->format('Y-m-d'),
-                'reference_no'    => $pay->payment_number ?? $pay->reference_no ?? ('REC-' . $pay->id),
+                'date'            => $pay->transaction_date ?? $pay->payment_date ?? $pay->created_at->format('Y-m-d'),
+                'reference_no'    => $pay->reference_no ?? ('REC-' . $pay->id),
                 'type'            => 'Receipt',
                 'description'     => 'Payment Received (' . ($pay->payment_method ?? 'Bank') . ')',
                 'debit'           => 0,

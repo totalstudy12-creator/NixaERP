@@ -1,0 +1,35 @@
+name: Repository Secret & Cache Security Scan
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-and-cache-guard:
+    name: Gitleaks & Tracked Runtime Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify no Laravel cache or .env files are tracked
+        run: |
+          TRACKED_BAD=$(git ls-files | grep -E '^(backend/)?bootstrap/cache/.*\.php$|^(backend/)?storage/framework/(cache|sessions|views)/.*\.(php|json)$|(^|/)\.env$' || true)
+          if [ -n "$TRACKED_BAD" ]; then
+            echo "Forbidden generated cache or .env file(s) are tracked in Git:"
+            echo "$TRACKED_BAD"
+            exit 1
+          fi
+
+      - name: Run Gitleaks Secret Scanner
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml

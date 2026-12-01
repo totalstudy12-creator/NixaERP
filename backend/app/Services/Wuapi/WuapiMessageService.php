@@ -45,6 +45,86 @@ class WuapiMessageService
     }
 
     /**
+     * Parse and normalize one or more phone numbers from a delimited string or array.
+     *
+     * @param string|array<int, mixed>|null $input
+     * @return array<int, string>
+     */
+    public function parseAndNormalizeNumbers(string|array|null $input): array
+    {
+        if ($input === null || $input === '' || $input === []) {
+            return [];
+        }
+
+        $rawItems = is_array($input)
+            ? $input
+            : (preg_split('/[\r\n,;]+/', $input) ?: []);
+
+        $normalized = [];
+        foreach ($rawItems as $item) {
+            $clean = $this->normalizePhoneNumber(trim((string) $item));
+            if (strlen($clean) >= 7 && strlen($clean) <= 15) {
+                $normalized[] = $clean;
+            }
+        }
+
+        return array_values(array_unique($normalized));
+    }
+
+    /**
+     * Send a text message to multiple phone numbers and collect per-recipient outcomes.
+     *
+     * @param string|array<int, mixed> $numbers
+     * @param array<string, mixed> $options
+     * @return array{dispatched:int, failed:int, recipients:int, results:array<int, array<string, mixed>>}
+     */
+    public function sendBulkText(
+        string|array $numbers,
+        string $text,
+        array $options = [],
+        ?callable $idempotencyKeyResolver = null
+    ): array {
+        $normalizedNumbers = $this->parseAndNormalizeNumbers($numbers);
+        $dispatched = 0;
+        $failed = 0;
+        $results = [];
+
+        foreach ($normalizedNumbers as $num) {
+            $perNumberOptions = $options;
+            if ($idempotencyKeyResolver !== null) {
+                $perNumberOptions['idempotency_key'] = $idempotencyKeyResolver($num);
+            } else {
+                $perNumberOptions['idempotency_key'] = 'wuapi-bulk-' . md5($num . $text . microtime(true) . random_int(1000, 9999));
+            }
+
+            try {
+                $msg = $this->sendText($num, $text, $perNumberOptions);
+                $dispatched++;
+                $results[] = [
+                    'phone'      => $num,
+                    'status'     => 'sent',
+                    'message_id' => $msg->id,
+                    'data'       => $msg,
+                ];
+            } catch (\Throwable $e) {
+                $failed++;
+                $results[] = [
+                    'phone'  => $num,
+                    'status' => 'failed',
+                    'error'  => $e->getMessage(),
+                ];
+            }
+        }
+
+        return [
+            'dispatched' => $dispatched,
+            'failed'     => $failed,
+            'recipients' => count($normalizedNumbers),
+            'results'    => $results,
+        ];
+    }
+
+    /**
      * Send a plain text message.
      */
     public function sendText(
@@ -98,7 +178,8 @@ class WuapiMessageService
 
         try {
             $response = $this->client->sendMessage($payload, $idempotencyKey);
-            $messageId = $response['id'] ?? $response['messageId'] ?? null;
+            $data = $response['data'] ?? $response['message'] ?? $response;
+            $messageId = $data['id'] ?? $data['messageId'] ?? $response['id'] ?? $response['messageId'] ?? null;
 
             $msgRecord->update([
                 'message_id' => $messageId,
@@ -171,9 +252,11 @@ class WuapiMessageService
             // 1. Upload file via Wuapi upload API
             $base64Data = base64_encode($pdfBinary);
             $uploadRes = $this->client->uploadFile('application/pdf', $filename, $base64Data);
-            $uploadId = $uploadRes['id'] ?? $uploadRes['uploadId'] ?? null;
+            $uploadData = $uploadRes['data'] ?? $uploadRes['upload'] ?? $uploadRes;
+            $uploadId = $uploadData['id'] ?? $uploadData['uploadId'] ?? $uploadRes['id'] ?? $uploadRes['uploadId'] ?? null;
 
             if (!$uploadId) {
+                Log::error("Wuapi file upload missing upload ID", ['response' => $uploadRes]);
                 throw new Exception("Wuapi file upload failed: missing upload ID.");
             }
 
@@ -194,7 +277,8 @@ class WuapiMessageService
             }
 
             $response = $this->client->sendMessage($payload, $idempotencyKey);
-            $messageId = $response['id'] ?? $response['messageId'] ?? null;
+            $msgData = $response['data'] ?? $response['message'] ?? $response;
+            $messageId = $msgData['id'] ?? $msgData['messageId'] ?? $response['id'] ?? $response['messageId'] ?? null;
 
             $msgRecord->update([
                 'message_id' => $messageId,

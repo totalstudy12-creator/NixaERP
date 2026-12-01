@@ -28,20 +28,39 @@
 
 /storage/logs/*
 !/storage/logs/.gitignore
+/backend/storage/logs/*
+!/backend/storage/logs/.gitignore
 
 # Laravel cache/runtime
 
 /storage/framework/cache/*
 !/storage/framework/cache/.gitignore
+/backend/storage/framework/cache/*
+!/backend/storage/framework/cache/.gitignore
 
 /storage/framework/sessions/*
 !/storage/framework/sessions/.gitignore
+/backend/storage/framework/sessions/*
+!/backend/storage/framework/sessions/.gitignore
 
 /storage/framework/testing/*
 !/storage/framework/testing/.gitignore
+/backend/storage/framework/testing/*
+!/backend/storage/framework/testing/.gitignore
 
 /storage/framework/views/*
 !/storage/framework/views/.gitignore
+/backend/storage/framework/views/*
+!/backend/storage/framework/views/.gitignore
+
+# Laravel compiled bootstrap cache
+/backend/bootstrap/cache/*.php
+!/backend/bootstrap/cache/.gitignore
+
+# Backend environment files
+/backend/.env
+/backend/.env.*
+!/backend/.env.example
 
 # ============================================================
 

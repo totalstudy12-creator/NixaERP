@@ -12,6 +12,7 @@ class Customer extends Model
     protected $fillable = [
         'company_id',
         'branch_id',
+        'salesperson_id',
         'name',
         'type',
         'company_type',
@@ -102,5 +103,20 @@ class Customer extends Model
     public function group()
     {
         return $this->belongsTo(CustomerGroup::class, 'group_id');
+    }
+
+    public function salesperson()
+    {
+        return $this->belongsTo(User::class, 'salesperson_id');
+    }
+
+    public function invoices()
+    {
+        return $this->hasMany(Invoice::class);
+    }
+
+    public function followUpTasks()
+    {
+        return $this->hasMany(CrmFollowUpTask::class);
     }
 }
