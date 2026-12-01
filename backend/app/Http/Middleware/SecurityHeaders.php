@@ -28,6 +28,18 @@ class SecurityHeaders
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
         $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
 
+        // 3. Search Engine De-indexing: apply X-Robots-Tag to private ERP & API responses,
+        //    while explicitly preserving public customer invoice sharing routes.
+        if (!$this->isPublicCustomerRoute($request)) {
+            $response->headers->set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet');
+        }
+
         return $response;
+    }
+
+    private function isPublicCustomerRoute(Request $request): bool
+    {
+        return $request->is('api/public/invoices/*')
+            || $request->is('public/invoice/*');
     }
 }

@@ -235,7 +235,11 @@ return new class extends Migration
                 $table->string('alt_phone')->nullable();
                 $table->string('contact_type', 30)->default('customer');
                 $table->foreignId('customer_id')->nullable()->constrained('customers')->nullOnDelete();
-                $table->foreignId('supplier_id')->nullable()->constrained('suppliers')->nullOnDelete();
+                if (Schema::hasTable('suppliers')) {
+                    $table->foreignId('supplier_id')->nullable()->constrained('suppliers')->nullOnDelete();
+                } else {
+                    $table->unsignedBigInteger('supplier_id')->nullable()->index();
+                }
                 $table->foreignId('dealer_id')->nullable()->constrained('dealers')->nullOnDelete();
                 $table->string('gstin', 20)->nullable();
                 $table->string('pan', 20)->nullable();

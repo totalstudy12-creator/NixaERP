@@ -4,13 +4,14 @@ title = "NixaERP Gitleaks Security Configuration"
 useDefault = true
 
 [allowlist]
-description = "Allow safe placeholder examples and documentation"
+description = "Narrowly scoped allowlist for safe placeholder templates, documentation, and minified third-party vendor false positives"
 paths = [
   '''^\.env\.example$''',
   '''^backend/\.env\.example$''',
   '''^frontend/\.env\.example$''',
   '''^mcp-server/\.env\.example$''',
   '''^docs/.*\.md$''',
+  '''^(backend/public/)?assets/html2canvas\.esm-[A-Za-z0-9_-]+\.js$''',
 ]
 regexes = [
   '''your-client-id\.apps\.googleusercontent\.com''',

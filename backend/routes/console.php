@@ -72,3 +72,26 @@ Schedule::command('system:maintenance:sync')
     ->name('system-maintenance-sync')
     ->withoutOverlapping(5)
     ->onOneServer();
+
+// NixaERP Security Firewall Event Log Retention (preserves all active rules)
+Schedule::call(function () {
+    app(\App\Services\IpSecurityService::class)->pruneOldEvents();
+})->dailyAt('04:15')
+    ->timezone('Asia/Kolkata')
+    ->name('prune-firewall-events')
+    ->withoutOverlapping(30);
+
+// NixaERP Production Diagnostics Mode Expiration & Retention
+Schedule::call(function () {
+    app(\App\Services\DiagnosticsService::class)->expireNow();
+})->everyMinute()
+    ->timezone('Asia/Kolkata')
+    ->name('diagnostics-auto-expire')
+    ->withoutOverlapping(5);
+
+Schedule::call(function () {
+    app(\App\Services\DiagnosticsService::class)->pruneOldEvents();
+})->dailyAt('04:30')
+    ->timezone('Asia/Kolkata')
+    ->name('prune-diagnostics-events')
+    ->withoutOverlapping(30);

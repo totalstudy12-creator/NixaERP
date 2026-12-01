@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use App\Models\ApiRequestLog;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\IpSecurityService;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -32,6 +33,15 @@ class ApiMonitoringMiddleware
         // Only monitor API routes
         if ($request->is('api/*')) {
             $this->recordTelemetry($request, $response, $durationMs, $requestId);
+            try {
+                app(\App\Services\DiagnosticsService::class)->recordSlowRequest(
+                    $request,
+                    $response->getStatusCode(),
+                    $durationMs
+                );
+            } catch (\Throwable) {
+                // Non-fatal
+            }
         }
 
         return $response;
@@ -49,7 +59,9 @@ class ApiMonitoringMiddleware
             $method = strtoupper($request->method());
             $isSlow = $durationMs > 500.0;
             $user = $request->user() instanceof User ? $request->user() : null;
-            $ipAddress = $request->ip();
+            /** @var IpSecurityService $ipSecurity */
+            $ipSecurity = app(IpSecurityService::class);
+            $ipAddress = $ipSecurity->getClientIp($request);
 
             // 1. Record API Telemetry
             ApiRequestLog::create([
@@ -71,6 +83,14 @@ class ApiMonitoringMiddleware
 
             // 2. Security event detection on 401, 403, and 429 (exclude audit-logs endpoint to avoid test collision)
             if ($statusCode === 401 && !$request->is('api/audit-logs*')) {
+                $ipSecurity->recordThreatSignal(
+                    ip: $ipAddress,
+                    eventType: 'invalid_token',
+                    riskDelta: 10,
+                    reason: "Unauthorized API access attempt to {$method} /{$endpoint}",
+                    user: $user,
+                    request: $request
+                );
                 AuditLogger::log(
                     module: 'security',
                     action: 'auth.unauthorized_access',
@@ -82,6 +102,14 @@ class ApiMonitoringMiddleware
                     request: $request
                 );
             } elseif ($statusCode === 403 && !$request->is('api/audit-logs*')) {
+                $ipSecurity->recordThreatSignal(
+                    ip: $ipAddress,
+                    eventType: 'unauthorized_probe',
+                    riskDelta: 10,
+                    reason: "Forbidden permission violation accessing {$method} /{$endpoint}",
+                    user: $user,
+                    request: $request
+                );
                 AuditLogger::log(
                     module: 'security',
                     action: 'auth.permission_denied',

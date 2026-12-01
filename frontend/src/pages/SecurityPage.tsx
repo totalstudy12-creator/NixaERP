@@ -178,12 +178,15 @@ const POLICY_CARDS: SecurityCard[] = [
 export function SecurityPage() {
   const navigate = useNavigate();
   const { showSuccess, showError } = useNotification();
-  const { can, isAuthenticated, loadingUser } = usePagePermissions();
+  const { can, isAuthenticated, isSuperAdmin, loadingUser } = usePagePermissions();
 
   const canView = can(PERMISSIONS.SECURITY_VIEW);
+  const canManageFirewall = can(['security.firewall.manage', 'security.manage_firewall', 'security.block_ip', 'security.unblock_ip', 'security.manage_whitelist']);
+  const canManageSettings = isSuperAdmin || can(['security.manage_settings', 'security.manage_rate_limits']);
+  const canExport = can(['security.export_reports', 'security.view']);
 
   // Active top-level tab
-  const [activeTab, setActiveTab] = useState<'overview' | 'firewall' | 'attempts' | 'sessions' | 'policies'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'firewall' | 'events' | 'controls' | 'attempts' | 'sessions' | 'policies'>('overview');
 
   // Dashboard Stats
   const [dashboard, setDashboard] = useState<any>(null);
@@ -192,12 +195,27 @@ export function SecurityPage() {
   // IP Rules Firewall
   const [ipRules, setIpRules] = useState<any[]>([]);
   const [loadingRules, setLoadingRules] = useState(false);
+  const [ruleSearch, setRuleSearch] = useState('');
+  const [ruleTypeFilter, setRuleTypeFilter] = useState<'all' | 'block' | 'allow'>('all');
+  const [ruleActiveFilter, setRuleActiveFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [showAddRuleModal, setShowAddRuleModal] = useState(false);
+  const [editingRule, setEditingRule] = useState<any | null>(null);
   const [newIpAddress, setNewIpAddress] = useState('');
-  const [newRuleType, setNewRuleType] = useState<'deny' | 'allow'>('deny');
+  const [newRuleType, setNewRuleType] = useState<'block' | 'allow'>('block');
   const [newRuleReason, setNewRuleReason] = useState('');
   const [newRuleDuration, setNewRuleDuration] = useState<number | ''>('');
   const [submittingRule, setSubmittingRule] = useState(false);
+  const [emergencyUnblockIp, setEmergencyUnblockIp] = useState('');
+
+  // Firewall Events & Audit History
+  const [fwEvents, setFwEvents] = useState<any[]>([]);
+  const [loadingEvents, setLoadingEvents] = useState(false);
+  const [eventSearchIp, setEventSearchIp] = useState('');
+  const [eventTypeFilter, setEventTypeFilter] = useState('all');
+
+  // Firewall Settings & Rate Limits
+  const [fwSettings, setFwSettings] = useState<any>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
 
   // Login Attempts
   const [attempts, setAttempts] = useState<any[]>([]);
@@ -215,7 +233,11 @@ export function SecurityPage() {
     setLoadingDashboard(true);
     try {
       const res: any = await apiClient.getSecurityDashboard();
-      setDashboard(res);
+      const payload = res?.data ?? res;
+      setDashboard(payload);
+      if (payload?.settings) {
+        setFwSettings(payload.settings);
+      }
     } catch (err: any) {
       showError('Failed to load security overview', err?.response?.data?.message || err.message);
     } finally {
@@ -227,20 +249,51 @@ export function SecurityPage() {
   const fetchIpRules = useCallback(async () => {
     setLoadingRules(true);
     try {
-      const res: any = await apiClient.getIpRules();
+      const params: Record<string, unknown> = { per_page: 50 };
+      if (ruleSearch.trim()) params.search = ruleSearch.trim();
+      if (ruleTypeFilter !== 'all') params.type = ruleTypeFilter;
+      if (ruleActiveFilter === 'active') params.active = 1;
+      if (ruleActiveFilter === 'inactive') params.active = 0;
+      const res: any = await apiClient.getIpRules(params);
       setIpRules(Array.isArray(res) ? res : res?.data || []);
     } catch (err: any) {
       showError('Failed to load IP rules', err?.response?.data?.message || err.message);
     } finally {
       setLoadingRules(false);
     }
-  }, [showError]);
+  }, [ruleSearch, ruleTypeFilter, ruleActiveFilter, showError]);
+
+  // Fetch Firewall Events
+  const fetchFwEvents = useCallback(async () => {
+    setLoadingEvents(true);
+    try {
+      const params: Record<string, unknown> = { per_page: 50 };
+      if (eventSearchIp.trim()) params.ip_address = eventSearchIp.trim();
+      if (eventTypeFilter !== 'all') params.event_type = eventTypeFilter;
+      const res: any = await apiClient.getSecurityEvents(params);
+      setFwEvents(Array.isArray(res) ? res : res?.data || []);
+    } catch (err: any) {
+      showError('Failed to load firewall events', err?.response?.data?.message || err.message);
+    } finally {
+      setLoadingEvents(false);
+    }
+  }, [eventSearchIp, eventTypeFilter, showError]);
+
+  // Fetch Firewall Settings
+  const fetchFwSettings = useCallback(async () => {
+    try {
+      const res: any = await apiClient.getSecuritySettings();
+      setFwSettings(res?.data ?? res);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
 
   // Fetch Login Attempts
   const fetchAttempts = useCallback(async () => {
     setLoadingAttempts(true);
     try {
-      const res: any = await apiClient.getLoginAttempts({ limit: 100 });
+      const res: any = await apiClient.getLoginAttempts({ per_page: 100 });
       setAttempts(Array.isArray(res) ? res : res?.data || []);
     } catch (err: any) {
       showError('Failed to load login attempts', err?.response?.data?.message || err.message);
@@ -274,36 +327,128 @@ export function SecurityPage() {
     if (!canView) return;
     if (activeTab === 'overview') void fetchDashboard();
     if (activeTab === 'firewall') void fetchIpRules();
+    if (activeTab === 'events') void fetchFwEvents();
+    if (activeTab === 'controls') void fetchFwSettings();
     if (activeTab === 'attempts') void fetchAttempts();
     if (activeTab === 'sessions') void fetchSessions();
-  }, [activeTab, canView, fetchDashboard, fetchIpRules, fetchAttempts, fetchSessions]);
+  }, [activeTab, canView, fetchDashboard, fetchIpRules, fetchFwEvents, fetchFwSettings, fetchAttempts, fetchSessions]);
 
-  // Add IP Rule Handler
+  // Add or Update IP Rule Handler
   const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newIpAddress.trim()) {
+    if (!editingRule && !newIpAddress.trim()) {
       showError('Validation Error', 'Please specify a valid IP address or CIDR subnet.');
       return;
     }
     setSubmittingRule(true);
     try {
-      await apiClient.createIpRule({
-        ip_address: newIpAddress.trim(),
-        rule_type: newRuleType,
-        reason: newRuleReason.trim() || undefined,
-        duration_minutes: newRuleDuration ? Number(newRuleDuration) : undefined,
-      });
-      showSuccess('Rule Created', `IP rule for ${newIpAddress} successfully created.`);
+      if (editingRule) {
+        await apiClient.updateIpRule(editingRule.id, {
+          reason: newRuleReason.trim() || undefined,
+          duration_minutes: newRuleDuration ? Number(newRuleDuration) : undefined,
+          is_permanent: !newRuleDuration,
+        });
+        showSuccess('Rule Updated', `Firewall rule for ${editingRule.ip_address} updated.`);
+      } else {
+        await apiClient.createIpRule({
+          ip_address: newIpAddress.trim(),
+          type: newRuleType,
+          reason: newRuleReason.trim() || (newRuleType === 'allow' ? 'Trusted IP allowlist' : 'Administrative IP block'),
+          duration_minutes: newRuleType === 'block' && newRuleDuration ? Number(newRuleDuration) : undefined,
+        });
+        showSuccess('Rule Created', `IP ${newRuleType} rule for ${newIpAddress} successfully saved.`);
+      }
       setShowAddRuleModal(false);
+      setEditingRule(null);
       setNewIpAddress('');
       setNewRuleReason('');
       setNewRuleDuration('');
       void fetchIpRules();
       void fetchDashboard();
     } catch (err: any) {
-      showError('Failed to create rule', err?.response?.data?.message || err.message);
+      showError('Failed to save rule', err?.response?.data?.message || err.message);
     } finally {
       setSubmittingRule(false);
+    }
+  };
+
+  // Unblock IP Rule Handler
+  const handleUnblockRule = async (ruleId: number, ip: string) => {
+    if (!window.confirm(`Unblock IP ${ip} immediately?`)) return;
+    try {
+      await apiClient.unblockIpRule(ruleId, 'Manual unblock from Security Firewall');
+      showSuccess('IP Unblocked', `${ip} is now unblocked and cache refreshed.`);
+      void fetchIpRules();
+      void fetchDashboard();
+    } catch (err: any) {
+      showError('Unblock Failed', err?.response?.data?.message || err.message);
+    }
+  };
+
+  // Emergency Unblock Handler
+  const handleEmergencyUnblock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emergencyUnblockIp.trim()) return;
+    try {
+      await apiClient.emergencyUnblockIp(emergencyUnblockIp.trim(), 'Emergency unblock from Security Dashboard');
+      showSuccess('Emergency Unblock', `Cleared active block for ${emergencyUnblockIp.trim()}.`);
+      setEmergencyUnblockIp('');
+      void fetchIpRules();
+      void fetchDashboard();
+    } catch (err: any) {
+      showError('Emergency Unblock Failed', err?.response?.data?.message || err.message);
+    }
+  };
+
+  // Whitelist Current Admin IP
+  const handleWhitelistMyIp = async () => {
+    const ip = dashboard?.current_client_ip;
+    if (!ip) return;
+    try {
+      await apiClient.createIpRule({
+        ip_address: ip,
+        type: 'allow',
+        reason: 'Trusted administrator IP',
+      });
+      showSuccess('Whitelisted', `Your current IP (${ip}) is now allowlisted.`);
+      void fetchIpRules();
+      void fetchDashboard();
+    } catch (err: any) {
+      showError('Whitelist Failed', err?.response?.data?.message || err.message);
+    }
+  };
+
+  // Save Global Firewall & Rate Limit Settings
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fwSettings) return;
+    setSavingSettings(true);
+    try {
+      const res: any = await apiClient.updateSecuritySettings(fwSettings);
+      setFwSettings(res?.data ?? fwSettings);
+      showSuccess('Settings Saved', 'Global firewall, threat detection, and rate-limit settings updated.');
+      void fetchDashboard();
+    } catch (err: any) {
+      showError('Save Failed', err?.response?.data?.message || err.message);
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  // Export CSV Handler
+  const handleExport = async (report: 'events' | 'rules') => {
+    try {
+      const blob = await apiClient.exportSecurityReport(report);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nixaerp_security_${report}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      showError('Export Failed', err?.message || 'Unable to export security report.');
     }
   };
 
@@ -404,6 +549,8 @@ export function SecurityPage() {
               onClick={() => {
                 if (activeTab === 'overview') void fetchDashboard();
                 if (activeTab === 'firewall') void fetchIpRules();
+                if (activeTab === 'events') void fetchFwEvents();
+                if (activeTab === 'controls') void fetchFwSettings();
                 if (activeTab === 'attempts') void fetchAttempts();
                 if (activeTab === 'sessions') void fetchSessions();
               }}
@@ -411,12 +558,26 @@ export function SecurityPage() {
             >
               <FiRefreshCw size={13} /> Refresh
             </button>
-            <button
-              onClick={() => setShowAddRuleModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
-            >
-              <FiPlus size={14} /> Add IP Rule
-            </button>
+            {canExport && (
+              <button
+                onClick={() => void handleExport('events')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+              >
+                <FiFileText size={13} /> Export CSV
+              </button>
+            )}
+            {canManageFirewall && (
+              <button
+                onClick={() => {
+                  setEditingRule(null);
+                  setNewRuleType('block');
+                  setShowAddRuleModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+              >
+                <FiPlus size={14} /> Add IP Rule
+              </button>
+            )}
           </div>
         </div>
 
@@ -424,9 +585,11 @@ export function SecurityPage() {
         <div className="mt-6 flex border-b border-slate-100 overflow-x-auto gap-2">
           {[
             { id: 'overview', label: 'Security Dashboard' },
-            { id: 'firewall', label: `IP Firewall (${ipRules.length || dashboard?.ip_rules?.total || 0})` },
-            { id: 'attempts', label: `Threat & Logins (${attempts.length || 0})` },
-            { id: 'sessions', label: `Active Sessions (${sessions.length || dashboard?.active_sessions?.total || 0})` },
+            { id: 'firewall', label: `IP Firewall (${dashboard?.blocked_ips_count ?? 0} Blocked / ${dashboard?.allowlisted_ips_count ?? 0} Allow)` },
+            { id: 'events', label: `Firewall Events (${dashboard?.suspicious_events_today ?? 0} High/Crit)` },
+            ...(canManageSettings ? [{ id: 'controls', label: 'Rate Limits & Controls' }] : []),
+            { id: 'attempts', label: `Logins (${attempts.length || dashboard?.failed_logins_today || 0})` },
+            { id: 'sessions', label: `Active Sessions (${dashboard?.active_sessions_count ?? sessions.length ?? 0})` },
             { id: 'policies', label: 'Security Architecture' },
           ].map((tab) => (
             <button
@@ -447,93 +610,112 @@ export function SecurityPage() {
       {/* Tab 1: Overview Dashboard */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
-          {/* KPI Cards */}
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Total IP Rules</span>
-              <p className="mt-2 text-2xl font-bold text-slate-900">{dashboard?.ip_rules?.total ?? 0}</p>
-              <span className="mt-1 text-[11px] text-slate-400">Firewall policies</span>
+          {dashboard?.firewall_health && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-sm">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-semibold ${dashboard.firewall_health.status === 'operational' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+                  <FiCheckCircle size={12} /> Firewall {dashboard.firewall_health.status}
+                </span>
+                <span className="text-slate-500">Your IP: <code className="font-mono font-semibold text-slate-800">{dashboard.current_client_ip}</code></span>
+                <span className="text-slate-500">Cache: <strong>{dashboard.firewall_health.cache_driver}</strong></span>
+              </div>
+              {canManageFirewall && dashboard?.current_client_ip && (
+                <button
+                  onClick={() => void handleWhitelistMyIp()}
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 hover:bg-emerald-100"
+                >
+                  Whitelist My IP
+                </button>
+              )}
             </div>
+          )}
+
+          {/* KPI Cards */}
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-4">
             <div className="rounded-2xl border border-rose-200 bg-rose-50/40 p-4 shadow-sm">
-              <span className="text-[11px] font-medium text-rose-700 uppercase tracking-wide">Blocked IPs</span>
-              <p className="mt-2 text-2xl font-bold text-rose-700">{dashboard?.ip_rules?.denied ?? 0}</p>
-              <span className="mt-1 text-[11px] text-rose-600">Active denylists</span>
+              <span className="text-[11px] font-medium text-rose-700 uppercase tracking-wide">Total Blocked IPs</span>
+              <p className="mt-2 text-2xl font-bold text-rose-700">{dashboard?.blocked_ips_count ?? 0}</p>
+              <span className="mt-1 text-[11px] text-rose-600">
+                {dashboard?.temporary_blocks_count ?? 0} temp · {dashboard?.permanent_blocks_count ?? 0} perm
+              </span>
             </div>
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-sm">
-              <span className="text-[11px] font-medium text-emerald-700 uppercase tracking-wide">Allowlisted IPs</span>
-              <p className="mt-2 text-2xl font-bold text-emerald-700">{dashboard?.ip_rules?.allowed ?? 0}</p>
-              <span className="mt-1 text-[11px] text-emerald-600">Trusted addresses</span>
+              <span className="text-[11px] font-medium text-emerald-700 uppercase tracking-wide">Whitelisted IPs</span>
+              <p className="mt-2 text-2xl font-bold text-emerald-700">{dashboard?.allowlisted_ips_count ?? 0}</p>
+              <span className="mt-1 text-[11px] text-emerald-600">Trusted allowlist</span>
             </div>
             <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4 shadow-sm">
-              <span className="text-[11px] font-medium text-amber-800 uppercase tracking-wide">Failed Today</span>
-              <p className="mt-2 text-2xl font-bold text-amber-800">{dashboard?.today_attempts?.failed ?? 0}</p>
-              <span className="mt-1 text-[11px] text-amber-700">Auth rejections</span>
+              <span className="text-[11px] font-medium text-amber-800 uppercase tracking-wide">Requests Blocked Today</span>
+              <p className="mt-2 text-2xl font-bold text-amber-800">{dashboard?.requests_blocked_today ?? 0}</p>
+              <span className="mt-1 text-[11px] text-amber-700">Firewall rejections</span>
+            </div>
+            <div className="rounded-2xl border border-purple-200 bg-purple-50/40 p-4 shadow-sm">
+              <span className="text-[11px] font-medium text-purple-800 uppercase tracking-wide">Rate-Limit Violations</span>
+              <p className="mt-2 text-2xl font-bold text-purple-800">{dashboard?.rate_limit_violations_today ?? 0}</p>
+              <span className="mt-1 text-[11px] text-purple-700">HTTP 429 today</span>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+              <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Failed Logins Today</span>
+              <p className="mt-2 text-2xl font-bold text-slate-900">{dashboard?.failed_logins_today ?? 0}</p>
+              <span className="mt-1 text-[11px] text-slate-400">Auth rejections</span>
+            </div>
+            <div className="rounded-2xl border border-orange-200 bg-orange-50/40 p-4 shadow-sm">
+              <span className="text-[11px] font-medium text-orange-800 uppercase tracking-wide">Suspicious Activity</span>
+              <p className="mt-2 text-2xl font-bold text-orange-800">{dashboard?.suspicious_events_today ?? 0}</p>
+              <span className="mt-1 text-[11px] text-orange-700">High/Critical events</span>
             </div>
             <div className="rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4 shadow-sm">
               <span className="text-[11px] font-medium text-indigo-700 uppercase tracking-wide">Active Sessions</span>
-              <p className="mt-2 text-2xl font-bold text-indigo-700">{dashboard?.active_sessions?.total ?? 0}</p>
+              <p className="mt-2 text-2xl font-bold text-indigo-700">{dashboard?.active_sessions_count ?? 0}</p>
               <span className="mt-1 text-[11px] text-indigo-600">Live devices</span>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <span className="text-[11px] font-medium text-slate-500 uppercase tracking-wide">Suspended Users</span>
-              <p className="mt-2 text-2xl font-bold text-slate-900">{dashboard?.users?.banned ?? 0}</p>
+              <p className="mt-2 text-2xl font-bold text-slate-900">{dashboard?.banned_users_count ?? 0}</p>
               <span className="mt-1 text-[11px] text-slate-400">Account bans</span>
             </div>
           </div>
 
-          {/* Recent Threat Logs & Active Sessions Quick View */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Recent Login Attempts */}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <FiAlertTriangle className="text-amber-500" /> Recent Authentication Activity
+                  <FiAlertTriangle className="text-amber-500" /> Recent Firewall &amp; Threat Events
                 </h3>
                 <button
-                  onClick={() => setActiveTab('attempts')}
+                  onClick={() => setActiveTab('events')}
                   className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
                 >
                   View All &rarr;
                 </button>
               </div>
               <div className="mt-3 divide-y divide-slate-100">
-                {(dashboard?.recent_attempts || []).slice(0, 5).map((a: any) => (
-                  <div key={a.id} className="py-2.5 flex items-center justify-between text-xs">
+                {(dashboard?.recent_events || []).slice(0, 6).map((ev: any) => (
+                  <div key={ev.id} className="py-2.5 flex items-center justify-between text-xs">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                            a.status === 'success'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : a.status === 'blocked'
-                              ? 'bg-amber-50 text-amber-800'
-                              : 'bg-rose-50 text-rose-700'
-                          }`}
-                        >
-                          {a.status}
+                        <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${ev.severity === 'critical' || ev.severity === 'high' ? 'bg-rose-50 text-rose-700' : 'bg-slate-100 text-slate-700'}`}>
+                          {ev.event_type}
                         </span>
-                        <span className="font-mono text-slate-700 font-medium">{a.ip_address}</span>
+                        <span className="font-mono text-slate-700 font-medium">{ev.ip_address}</span>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-slate-500">
-                        {a.browser} on {a.platform} {a.failure_reason ? `· ${a.failure_reason}` : ''}
-                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500 truncate max-w-xs">{ev.reason || ev.endpoint || '—'}</p>
                     </div>
                     <span className="text-[11px] text-slate-400">
-                      {new Date(a.attempted_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {ev.created_at ? new Date(ev.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
                     </span>
                   </div>
                 ))}
-                {(dashboard?.recent_attempts || []).length === 0 && (
-                  <p className="py-6 text-center text-xs text-slate-400">No recent authentication records.</p>
+                {(dashboard?.recent_events || []).length === 0 && (
+                  <p className="py-6 text-center text-xs text-slate-400">No recent firewall events recorded.</p>
                 )}
               </div>
             </div>
 
-            {/* Active IP Rules */}
             <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <FiSlash className="text-rose-500" /> Active Deny &amp; Allow Rules
+                  <FiSlash className="text-rose-500" /> Active Block &amp; Allowlist Rules
                 </h3>
                 <button
                   onClick={() => setActiveTab('firewall')}
@@ -543,18 +725,18 @@ export function SecurityPage() {
                 </button>
               </div>
               <div className="mt-3 divide-y divide-slate-100">
-                {(dashboard?.active_rules || []).slice(0, 5).map((r: any) => (
+                {(dashboard?.active_rules || []).slice(0, 6).map((r: any) => (
                   <div key={r.id} className="py-2.5 flex items-center justify-between text-xs">
                     <div>
                       <div className="flex items-center gap-2">
                         <span
                           className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                            r.rule_type === 'deny'
+                            r.type === 'block'
                               ? 'bg-rose-50 text-rose-700'
                               : 'bg-emerald-50 text-emerald-700'
                           }`}
                         >
-                          {r.rule_type.toUpperCase()}
+                          {(r.type || 'block').toUpperCase()}
                         </span>
                         <span className="font-mono font-semibold text-slate-800">{r.ip_address}</span>
                       </div>
@@ -579,16 +761,77 @@ export function SecurityPage() {
       {/* Tab 2: IP Firewall */}
       {activeTab === 'firewall' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <p className="text-xs text-slate-500">
-              Control network access with single IPv4/IPv6 addresses or CIDR blocks (e.g. <code>192.168.1.0/24</code>, <code>2001:db8::/32</code>).
-            </p>
-            <button
-              onClick={() => setShowAddRuleModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
-            >
-              <FiPlus size={14} /> Add IP Rule
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <FiSearch className="absolute left-2.5 top-2.5 text-slate-400" size={13} />
+                <input
+                  type="text"
+                  placeholder="Search IP or reason..."
+                  value={ruleSearch}
+                  onChange={(e) => setRuleSearch(e.target.value)}
+                  className="rounded-xl border border-slate-200 py-1.5 pl-8 pr-3 text-xs focus:outline-none"
+                />
+              </div>
+              <select
+                value={ruleTypeFilter}
+                onChange={(e) => setRuleTypeFilter(e.target.value as any)}
+                className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs"
+              >
+                <option value="all">All Types</option>
+                <option value="block">Blocked</option>
+                <option value="allow">Whitelisted</option>
+              </select>
+              <select
+                value={ruleActiveFilter}
+                onChange={(e) => setRuleActiveFilter(e.target.value as any)}
+                className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active Only</option>
+                <option value="inactive">Unblocked / Inactive</option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {canManageFirewall && (
+                <form onSubmit={handleEmergencyUnblock} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="Emergency unblock IP..."
+                    value={emergencyUnblockIp}
+                    onChange={(e) => setEmergencyUnblockIp(e.target.value)}
+                    className="rounded-xl border border-slate-200 px-2.5 py-1.5 font-mono text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                  >
+                    Unblock IP
+                  </button>
+                </form>
+              )}
+              {canExport && (
+                <button
+                  onClick={() => void handleExport('rules')}
+                  className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  Export Rules
+                </button>
+              )}
+              {canManageFirewall && (
+                <button
+                  onClick={() => {
+                    setEditingRule(null);
+                    setNewRuleType('block');
+                    setShowAddRuleModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
+                >
+                  <FiPlus size={14} /> Add IP Rule
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -597,9 +840,9 @@ export function SecurityPage() {
                 <tr>
                   <th className="p-3.5">Rule Type</th>
                   <th className="p-3.5">IP / CIDR Pattern</th>
+                  <th className="p-3.5">Status &amp; Hits</th>
                   <th className="p-3.5">Reason &amp; Purpose</th>
                   <th className="p-3.5">Created By</th>
-                  <th className="p-3.5">Created Date</th>
                   <th className="p-3.5">Expiration</th>
                   <th className="p-3.5 text-right">Actions</th>
                 </tr>
@@ -610,26 +853,30 @@ export function SecurityPage() {
                     <td className="p-3.5">
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                          rule.rule_type === 'deny'
+                          rule.type === 'block'
                             ? 'bg-rose-50 text-rose-700 border border-rose-200'
                             : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         }`}
                       >
-                        {rule.rule_type === 'deny' ? <FiSlash size={10} /> : <FiCheckCircle size={10} />}
-                        {rule.rule_type}
+                        {rule.type === 'block' ? <FiSlash size={10} /> : <FiCheckCircle size={10} />}
+                        {rule.type === 'block' ? 'BLOCK' : 'ALLOW'}
                       </span>
+                      <span className="ml-1.5 text-[10px] text-slate-400 uppercase">{rule.block_scope || 'manual'}</span>
                     </td>
                     <td className="p-3.5 font-mono font-semibold text-slate-900 text-sm">
                       {rule.ip_address}
+                    </td>
+                    <td className="p-3.5">
+                      <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${rule.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>
+                        {rule.is_active ? 'Active' : 'Inactive'}
+                      </span>
+                      <span className="ml-2 text-[11px] text-slate-500">{rule.hit_count ?? 0} hits</span>
                     </td>
                     <td className="p-3.5 text-slate-600 max-w-xs truncate">
                       {rule.reason || '—'}
                     </td>
                     <td className="p-3.5 text-slate-600">
-                      {rule.creator?.name || `User #${rule.created_by_user_id || 'System'}`}
-                    </td>
-                    <td className="p-3.5 text-slate-500">
-                      {new Date(rule.created_at).toLocaleDateString()}
+                      {rule.creator?.name || 'System'}
                     </td>
                     <td className="p-3.5">
                       {rule.expires_at ? (
@@ -640,20 +887,45 @@ export function SecurityPage() {
                         <span className="text-slate-400">Permanent</span>
                       )}
                     </td>
-                    <td className="p-3.5 text-right">
-                      <button
-                        onClick={() => handleDeleteRule(rule.id, rule.ip_address)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-100 transition"
-                      >
-                        <FiTrash2 size={12} /> Remove
-                      </button>
+                    <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
+                      {canManageFirewall && rule.is_active && rule.type === 'block' && (
+                        <button
+                          onClick={() => void handleUnblockRule(rule.id, rule.ip_address)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 transition"
+                        >
+                          Unblock
+                        </button>
+                      )}
+                      {canManageFirewall && (
+                        <button
+                          onClick={() => {
+                            setEditingRule(rule);
+                            setNewRuleType(rule.type === 'allow' ? 'allow' : 'block');
+                            setNewIpAddress(rule.ip_address);
+                            setNewRuleReason(rule.reason || '');
+                            setNewRuleDuration('');
+                            setShowAddRuleModal(true);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+                        >
+                          Edit
+                        </button>
+                      )}
+                      {canManageFirewall && (
+                        <button
+                          onClick={() => handleDeleteRule(rule.id, rule.ip_address)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-100 transition"
+                        >
+                          <FiTrash2 size={12} /> Delete
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
                 {ipRules.length === 0 && !loadingRules && (
                   <tr>
                     <td colSpan={7} className="p-8 text-center text-slate-400">
-                      No IP access rules defined. All legitimate traffic is currently allowed.
+                      No IP access rules match your filter.
                     </td>
                   </tr>
                 )}
@@ -661,6 +933,254 @@ export function SecurityPage() {
             </table>
           </div>
         </div>
+      )}
+
+      {/* Tab 2b: Firewall Events & Audit History */}
+      {activeTab === 'events' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                placeholder="Filter by IP address..."
+                value={eventSearchIp}
+                onChange={(e) => setEventSearchIp(e.target.value)}
+                className="rounded-xl border border-slate-200 px-3 py-1.5 font-mono text-xs"
+              />
+              <select
+                value={eventTypeFilter}
+                onChange={(e) => setEventTypeFilter(e.target.value)}
+                className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs"
+              >
+                <option value="all">All Event Types</option>
+                <option value="request_blocked">Blocked Requests</option>
+                <option value="rate_limit_exceeded">Rate-Limit Violations</option>
+                <option value="failed_login">Failed Logins</option>
+                <option value="invalid_token">Invalid Tokens</option>
+                <option value="unauthorized_probe">Unauthorized Probes</option>
+                <option value="auto_block_triggered">Auto-Blocks Triggered</option>
+                <option value="ip_blocked">Manual Blocks</option>
+                <option value="ip_unblocked">Manual Unblocks</option>
+                <option value="settings_updated">Settings Changes</option>
+              </select>
+            </div>
+            {canExport && (
+              <button
+                onClick={() => void handleExport('events')}
+                className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Export Events CSV
+              </button>
+            )}
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50/80 font-semibold text-slate-600">
+                <tr>
+                  <th className="p-3.5">Timestamp</th>
+                  <th className="p-3.5">IP Address</th>
+                  <th className="p-3.5">Event Type</th>
+                  <th className="p-3.5">Severity</th>
+                  <th className="p-3.5">Endpoint</th>
+                  <th className="p-3.5">Reason</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {fwEvents.map((ev) => (
+                  <tr key={ev.id} className="hover:bg-slate-50/50">
+                    <td className="p-3.5 whitespace-nowrap text-slate-500">
+                      {new Date(ev.created_at).toLocaleString()}
+                    </td>
+                    <td className="p-3.5 font-mono font-semibold text-slate-900">{ev.ip_address}</td>
+                    <td className="p-3.5">
+                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                        {ev.event_type}
+                      </span>
+                    </td>
+                    <td className="p-3.5">
+                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${ev.severity === 'critical' || ev.severity === 'high' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-800'}`}>
+                        {ev.severity}
+                      </span>
+                    </td>
+                    <td className="p-3.5 font-mono text-[11px] text-slate-600">
+                      {ev.request_method} {ev.endpoint ? `/${ev.endpoint}` : ''}
+                    </td>
+                    <td className="p-3.5 text-slate-600">{ev.reason || '—'}</td>
+                  </tr>
+                ))}
+                {fwEvents.length === 0 && !loadingEvents && (
+                  <tr>
+                    <td colSpan={6} className="p-10 text-center text-slate-400">No security firewall events recorded.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 2c: Rate Limits & Emergency Firewall Controls */}
+      {activeTab === 'controls' && canManageSettings && fwSettings && (
+        <form onSubmit={handleSaveSettings} className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { key: 'firewall_enabled', label: 'IP Firewall Enforcement' },
+              { key: 'auto_block_enabled', label: 'Automatic Threat Blocking' },
+              { key: 'rate_limiting_enabled', label: 'API Rate Limiting' },
+              { key: 'notify_admins_on_auto_block', label: 'Notify Admins on Auto-Block' },
+            ].map((toggle) => (
+              <label key={toggle.key} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-4 text-xs font-semibold shadow-sm cursor-pointer">
+                <span>{toggle.label}</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(fwSettings[toggle.key])}
+                  onChange={(e) => setFwSettings({ ...fwSettings, [toggle.key]: e.target.checked })}
+                  className="h-4 w-4 accent-indigo-600"
+                />
+              </label>
+            ))}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+            <h3 className="text-sm font-bold text-slate-900">Threat Detection Thresholds &amp; Trusted Proxies</h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 lg:grid-cols-4 text-xs">
+              {[
+                { key: 'auto_block_duration_minutes', label: 'Auto-Block Duration (min)' },
+                { key: 'failed_login_threshold', label: 'Failed Login Threshold' },
+                { key: 'failed_login_window_minutes', label: 'Detection Window (min)' },
+                { key: 'invalid_token_threshold', label: 'Invalid Token Threshold' },
+                { key: 'rate_limit_violation_threshold', label: 'Rate-Limit Violation Threshold' },
+                { key: 'suspicious_403_threshold', label: '403 Probe Threshold' },
+                { key: 'risk_score_block_threshold', label: 'Risk Score Block Threshold' },
+                { key: 'log_retention_days', label: 'Event Log Retention (days)' },
+              ].map((field) => (
+                <div key={field.key}>
+                  <label className="block font-semibold text-slate-600">{field.label}</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={fwSettings[field.key] ?? 1}
+                    onChange={(e) => setFwSettings({ ...fwSettings, [field.key]: Number(e.target.value) })}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+            <div className="text-xs">
+              <label className="block font-semibold text-slate-600">Trusted Reverse Proxies (Comma-separated IPs / CIDRs, e.g. Cloudflare / Nginx)</label>
+              <input
+                type="text"
+                placeholder="e.g. 127.0.0.1, 10.0.0.0/8, 173.245.48.0/20"
+                value={fwSettings.trusted_proxies || ''}
+                onChange={(e) => setFwSettings({ ...fwSettings, trusted_proxies: e.target.value })}
+                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 font-mono text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+            <h3 className="text-sm font-bold text-slate-900">Configurable Rate Limits by Endpoint Category</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                  <tr>
+                    <th className="p-3">Category</th>
+                    <th className="p-3">Max Attempts</th>
+                    <th className="p-3">Window (sec)</th>
+                    <th className="p-3">Burst</th>
+                    <th className="p-3">Scope</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {Object.entries(fwSettings.rate_limits || {}).map(([cat, cfg]: [string, any]) => (
+                    <tr key={cat}>
+                      <td className="p-3 font-mono font-semibold capitalize">{cat.replace('_', ' ')}</td>
+                      <td className="p-3">
+                        <input
+                          type="number"
+                          min={1}
+                          value={cfg.max_attempts}
+                          onChange={(e) =>
+                            setFwSettings({
+                              ...fwSettings,
+                              rate_limits: {
+                                ...fwSettings.rate_limits,
+                                [cat]: { ...cfg, max_attempts: Number(e.target.value) },
+                              },
+                            })
+                          }
+                          className="w-24 rounded-lg border border-slate-200 px-2 py-1"
+                        />
+                      </td>
+                      <td className="p-3">
+                        <input
+                          type="number"
+                          min={10}
+                          value={cfg.decay_seconds}
+                          onChange={(e) =>
+                            setFwSettings({
+                              ...fwSettings,
+                              rate_limits: {
+                                ...fwSettings.rate_limits,
+                                [cat]: { ...cfg, decay_seconds: Number(e.target.value) },
+                              },
+                            })
+                          }
+                          className="w-24 rounded-lg border border-slate-200 px-2 py-1"
+                        />
+                      </td>
+                      <td className="p-3">
+                        <input
+                          type="number"
+                          min={0}
+                          value={cfg.burst ?? 0}
+                          onChange={(e) =>
+                            setFwSettings({
+                              ...fwSettings,
+                              rate_limits: {
+                                ...fwSettings.rate_limits,
+                                [cat]: { ...cfg, burst: Number(e.target.value) },
+                              },
+                            })
+                          }
+                          className="w-20 rounded-lg border border-slate-200 px-2 py-1"
+                        />
+                      </td>
+                      <td className="p-3">
+                        <select
+                          value={cfg.scope}
+                          onChange={(e) =>
+                            setFwSettings({
+                              ...fwSettings,
+                              rate_limits: {
+                                ...fwSettings.rate_limits,
+                                [cat]: { ...cfg, scope: e.target.value },
+                              },
+                            })
+                          }
+                          className="rounded-lg border border-slate-200 px-2 py-1"
+                        >
+                          <option value="ip">Per IP</option>
+                          <option value="user">Per User</option>
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {savingSettings ? 'Saving...' : 'Save Security Controls'}
+              </button>
+            </div>
+          </div>
+        </form>
       )}
 
       {/* Tab 3: Threat & Logins Audit */}
@@ -900,45 +1420,47 @@ export function SecurityPage() {
             </div>
 
             <form onSubmit={handleCreateRule} className="mt-4 space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700">Rule Type</label>
-                <div className="mt-1.5 grid grid-cols-2 gap-3">
-                  <label
-                    className={`flex cursor-pointer items-center justify-center rounded-xl border p-2.5 font-semibold transition ${
-                      newRuleType === 'deny'
-                        ? 'border-rose-500 bg-rose-50/50 text-rose-800 ring-2 ring-rose-500/20'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="ruleType"
-                      value="deny"
-                      checked={newRuleType === 'deny'}
-                      onChange={() => setNewRuleType('deny')}
-                      className="sr-only"
-                    />
-                    <span>Deny (Block IP)</span>
-                  </label>
-                  <label
-                    className={`flex cursor-pointer items-center justify-center rounded-xl border p-2.5 font-semibold transition ${
-                      newRuleType === 'allow'
-                        ? 'border-emerald-500 bg-emerald-50/50 text-emerald-800 ring-2 ring-emerald-500/20'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="ruleType"
-                      value="allow"
-                      checked={newRuleType === 'allow'}
-                      onChange={() => setNewRuleType('allow')}
-                      className="sr-only"
-                    />
-                    <span>Allow (Allowlist)</span>
-                  </label>
+              {!editingRule && (
+                <div>
+                  <label className="block font-semibold text-slate-700">Rule Type</label>
+                  <div className="mt-1.5 grid grid-cols-2 gap-3">
+                    <label
+                      className={`flex cursor-pointer items-center justify-center rounded-xl border p-2.5 font-semibold transition ${
+                        newRuleType === 'block'
+                          ? 'border-rose-500 bg-rose-50/50 text-rose-800 ring-2 ring-rose-500/20'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="ruleType"
+                        value="block"
+                        checked={newRuleType === 'block'}
+                        onChange={() => setNewRuleType('block')}
+                        className="sr-only"
+                      />
+                      <span>Block IP</span>
+                    </label>
+                    <label
+                      className={`flex cursor-pointer items-center justify-center rounded-xl border p-2.5 font-semibold transition ${
+                        newRuleType === 'allow'
+                          ? 'border-emerald-500 bg-emerald-50/50 text-emerald-800 ring-2 ring-emerald-500/20'
+                          : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="ruleType"
+                        value="allow"
+                        checked={newRuleType === 'allow'}
+                        onChange={() => setNewRuleType('allow')}
+                        className="sr-only"
+                      />
+                      <span>Allow (Whitelist)</span>
+                    </label>
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div>
                 <label className="block font-semibold text-slate-700">
@@ -947,10 +1469,11 @@ export function SecurityPage() {
                 <input
                   type="text"
                   required
+                  disabled={Boolean(editingRule)}
                   placeholder="e.g. 203.0.113.195 or 192.168.1.0/24"
                   value={newIpAddress}
                   onChange={(e) => setNewIpAddress(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-200 p-2.5 font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  className="mt-1 w-full rounded-xl border border-slate-200 p-2.5 font-mono text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-100"
                 />
                 <p className="mt-1 text-[11px] text-slate-400">
                   Supports single IPv4/IPv6 addresses and CIDR notation.

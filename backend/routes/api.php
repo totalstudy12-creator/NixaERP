@@ -72,6 +72,7 @@ use App\Http\Controllers\Api\Wuapi\WuapiMessageController;
 use App\Http\Controllers\Api\Wuapi\WuapiCustomerActionController;
 use App\Http\Controllers\Api\Wuapi\WuapiWebhookController;
 use App\Http\Controllers\Api\Fast2Sms\Fast2SmsController;
+use App\Http\Controllers\Api\DiagnosticsController;
 use App\Http\Controllers\Api\MaintenanceController;
 use App\Http\Controllers\Api\SupportTicketController;
 use Illuminate\Support\Facades\Route;
@@ -877,13 +878,20 @@ Route::middleware('auth:sanctum')->group(function () {
 
     /* ---------------------- Security Firewall & Sessions --------------- */
     Route::prefix('security')->group(function () {
-        Route::get('dashboard',        [SecurityFirewallController::class, 'dashboard'])->middleware('permission:view settings');
-        Route::get('ip-rules',         [SecurityFirewallController::class, 'index'])->middleware('permission:view settings');
-        Route::post('ip-rules',        [SecurityFirewallController::class, 'store'])->middleware('permission:edit settings');
-        Route::delete('ip-rules/{id}', [SecurityFirewallController::class, 'destroy'])->middleware('permission:edit settings');
-        Route::get('login-attempts',   [SecurityFirewallController::class, 'loginAttempts'])->middleware('permission:view settings');
-        Route::get('active-sessions',  [SecurityFirewallController::class, 'activeSessions'])->middleware('permission:view settings');
-        Route::delete('sessions/{id}', [SecurityFirewallController::class, 'terminateAdminSession'])->middleware('permission:edit settings');
+        Route::get('dashboard',                 [SecurityFirewallController::class, 'dashboard'])->middleware('permission:security.view,view settings');
+        Route::get('ip-rules',                  [SecurityFirewallController::class, 'index'])->middleware('permission:security.view,security.firewall.manage');
+        Route::post('ip-rules',                 [SecurityFirewallController::class, 'store'])->middleware('permission:security.block_ip,security.manage_whitelist,security.firewall.manage');
+        Route::put('ip-rules/{id}',             [SecurityFirewallController::class, 'updateRule'])->whereNumber('id')->middleware('permission:security.block_ip,security.firewall.manage');
+        Route::post('ip-rules/{id}/unblock',    [SecurityFirewallController::class, 'unblockRule'])->whereNumber('id')->middleware('permission:security.unblock_ip,security.firewall.manage');
+        Route::delete('ip-rules/{id}',          [SecurityFirewallController::class, 'destroy'])->whereNumber('id')->middleware('permission:security.unblock_ip,security.manage_whitelist,security.firewall.manage');
+        Route::post('emergency-unblock',        [SecurityFirewallController::class, 'emergencyUnblock'])->middleware('permission:security.unblock_ip,security.firewall.manage');
+        Route::get('events',                    [SecurityFirewallController::class, 'events'])->middleware('permission:security.view_audit_logs,security.view');
+        Route::get('settings',                  [SecurityFirewallController::class, 'getSettings'])->middleware('permission:security.view,security.manage_settings,security.manage_rate_limits');
+        Route::put('settings',                  [SecurityFirewallController::class, 'updateSettings'])->middleware('permission:security.manage_settings,security.manage_rate_limits');
+        Route::get('export',                    [SecurityFirewallController::class, 'exportReport'])->middleware('permission:security.export_reports,security.view');
+        Route::get('login-attempts',            [SecurityFirewallController::class, 'loginAttempts'])->middleware('permission:security.view_audit_logs,security.view');
+        Route::get('active-sessions',           [SecurityFirewallController::class, 'activeSessions'])->middleware('permission:security.sessions.manage,security.view');
+        Route::delete('sessions/{id}',          [SecurityFirewallController::class, 'terminateAdminSession'])->whereNumber('id')->middleware('permission:security.sessions.manage');
     });
 
     /* ---------------------- Admin Control Center ----------------------- */
@@ -1256,4 +1264,22 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('history', [MaintenanceController::class, 'history'])
             ->middleware('permission:system.maintenance.view_history,system.maintenance.view,system.maintenance.manage');
     });
+
+    /* -------------------------- Production Diagnostics & Debug Mode -------------------------- */
+    Route::prefix('admin/debug')->group(function () {
+        Route::get('status',             [DiagnosticsController::class, 'status'])->middleware('permission:debug.view');
+        Route::post('enable',            [DiagnosticsController::class, 'enable'])->middleware('permission:debug.enable');
+        Route::post('temporary-enable',  [DiagnosticsController::class, 'temporaryEnable'])->middleware('permission:debug.enable');
+        Route::post('disable',           [DiagnosticsController::class, 'disable'])->middleware('permission:debug.disable');
+        Route::put('settings',           [DiagnosticsController::class, 'updateSettings'])->middleware('permission:debug.manage_settings');
+        Route::get('events',             [DiagnosticsController::class, 'events'])->middleware('permission:debug.view_errors,debug.view');
+        Route::get('events-export',      [DiagnosticsController::class, 'exportEvents'])->middleware('permission:debug.export_logs');
+        Route::get('events/{id}',        [DiagnosticsController::class, 'showEvent'])->whereNumber('id')->middleware('permission:debug.view_details,debug.view_errors');
+        Route::post('events/{id}/resolve',[DiagnosticsController::class, 'resolveEvent'])->whereNumber('id')->middleware('permission:debug.resolve_incidents');
+        Route::post('events/{id}/reopen',[DiagnosticsController::class, 'reopenEvent'])->whereNumber('id')->middleware('permission:debug.resolve_incidents');
+        Route::get('health',             [DiagnosticsController::class, 'health'])->middleware('permission:debug.view');
+    });
+
+    Route::post('diagnostics/frontend-error', [DiagnosticsController::class, 'reportFrontendError'])
+        ->middleware('throttle:20,1');
 });

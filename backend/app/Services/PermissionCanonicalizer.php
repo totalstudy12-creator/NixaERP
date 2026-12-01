@@ -428,6 +428,85 @@ class PermissionCanonicalizer
             'label'       => 'Manage User Sessions',
             'description' => 'Inspect and terminate active device sessions across the enterprise',
         ],
+        'security.block_ip' => [
+            'group'       => 'Security & Firewall',
+            'label'       => 'Block IP Addresses',
+            'description' => 'Manually block IPv4, IPv6, and CIDR ranges on the firewall',
+        ],
+        'security.unblock_ip' => [
+            'group'       => 'Security & Firewall',
+            'label'       => 'Unblock IP Addresses',
+            'description' => 'Unblock IP addresses and execute emergency IP unblock actions',
+        ],
+        'security.manage_whitelist' => [
+            'group'       => 'Security & Firewall',
+            'label'       => 'Manage IP Whitelist',
+            'description' => 'Add and remove trusted administrator/office IPs in the firewall allowlist',
+        ],
+        'security.manage_rate_limits' => [
+            'group'       => 'Security & Firewall',
+            'label'       => 'Manage Rate Limits',
+            'description' => 'Configure per-endpoint, per-IP, and per-user rate limit thresholds and windows',
+        ],
+        'security.manage_settings' => [
+            'group'       => 'Security & Firewall',
+            'label'       => 'Manage Global Firewall Settings',
+            'description' => 'Toggle firewall enforcement, auto-blocking, trusted proxies, and threat thresholds',
+        ],
+        'security.view_audit_logs' => [
+            'group'       => 'Security & Firewall',
+            'label'       => 'View Firewall Audit Logs',
+            'description' => 'Inspect security firewall events, rate-limit violations, and IP activity history',
+        ],
+        'security.export_reports' => [
+            'group'       => 'Security & Firewall',
+            'label'       => 'Export Security Reports',
+            'description' => 'Export firewall rules and security event audit reports',
+        ],
+
+        // ==========================================
+        // 2c. PRODUCTION DIAGNOSTICS & DEBUG MODE
+        // ==========================================
+        'debug.view' => [
+            'group'       => 'Production Diagnostics',
+            'label'       => 'View Diagnostics Status',
+            'description' => 'View Production Diagnostics Mode status and environment health summary',
+        ],
+        'debug.enable' => [
+            'group'       => 'Production Diagnostics',
+            'label'       => 'Enable Production Diagnostics',
+            'description' => 'Activate Production Diagnostics Mode permanently or temporarily',
+        ],
+        'debug.disable' => [
+            'group'       => 'Production Diagnostics',
+            'label'       => 'Disable Production Diagnostics',
+            'description' => 'Deactivate Production Diagnostics Mode immediately',
+        ],
+        'debug.manage_settings' => [
+            'group'       => 'Production Diagnostics',
+            'label'       => 'Manage Diagnostics Settings',
+            'description' => 'Configure slow request/query thresholds, retention, and capture toggles',
+        ],
+        'debug.view_errors' => [
+            'group'       => 'Production Diagnostics',
+            'label'       => 'View Diagnostic Events',
+            'description' => 'Browse and filter diagnostic errors, slow requests, and frontend reports',
+        ],
+        'debug.view_details' => [
+            'group'       => 'Production Diagnostics',
+            'label'       => 'View Diagnostic Trace Details',
+            'description' => 'Inspect sanitized diagnostic stack traces and incident context',
+        ],
+        'debug.export_logs' => [
+            'group'       => 'Production Diagnostics',
+            'label'       => 'Export Diagnostic Reports',
+            'description' => 'Export sanitized diagnostic incident reports as CSV',
+        ],
+        'debug.resolve_incidents' => [
+            'group'       => 'Production Diagnostics',
+            'label'       => 'Resolve & Reopen Diagnostic Incidents',
+            'description' => 'Mark diagnostic events as reviewed, resolved, or reopened with notes',
+        ],
         'users.ban' => [
             'group'       => 'User Administration',
             'label'       => 'Ban / Suspend Users',
@@ -1808,6 +1887,34 @@ class PermissionCanonicalizer
         'system.maintenance.bypass'         => 'system.maintenance.bypass',
         'maintenance.bypass'                => 'system.maintenance.bypass',
         'bypass maintenance'                => 'system.maintenance.bypass',
+
+        // --- Security & Firewall ---
+        'security.manage_firewall'          => 'security.firewall.manage',
+        'manage firewall'                   => 'security.firewall.manage',
+        'security.block_ip'                 => 'security.block_ip',
+        'block ip'                          => 'security.block_ip',
+        'security.unblock_ip'               => 'security.unblock_ip',
+        'unblock ip'                        => 'security.unblock_ip',
+        'security.manage_whitelist'         => 'security.manage_whitelist',
+        'manage whitelist'                  => 'security.manage_whitelist',
+        'security.manage_rate_limits'       => 'security.manage_rate_limits',
+        'manage rate limits'                => 'security.manage_rate_limits',
+        'security.manage_settings'          => 'security.manage_settings',
+        'manage firewall settings'          => 'security.manage_settings',
+        'security.view_audit_logs'          => 'security.view_audit_logs',
+        'view firewall audit logs'          => 'security.view_audit_logs',
+        'security.export_reports'           => 'security.export_reports',
+        'export security reports'           => 'security.export_reports',
+
+        // --- Production Diagnostics ---
+        'debug.view'                        => 'debug.view',
+        'debug.enable'                      => 'debug.enable',
+        'debug.disable'                     => 'debug.disable',
+        'debug.manage_settings'             => 'debug.manage_settings',
+        'debug.view_errors'                 => 'debug.view_errors',
+        'debug.view_details'                => 'debug.view_details',
+        'debug.export_logs'                 => 'debug.export_logs',
+        'debug.resolve_incidents'           => 'debug.resolve_incidents',
         // --- Companies & Branches ---
         'view companies'                => 'companies.view',
         'create companies'              => 'companies.create',

@@ -6,6 +6,7 @@ import { PageTemplate } from './pages/PageTemplate';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { MaintenancePage } from './pages/MaintenancePage';
 import { useMaintenanceStore } from './store/maintenance';
+import { installGlobalDiagnosticsCapture } from './utils/diagnosticsReporter';
 
 // Code-split routes with React.lazy
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
@@ -149,6 +150,7 @@ function MaintenanceBootstrap() {
   const fetchStatus = useMaintenanceStore((s) => s.fetchStatus);
 
   useEffect(() => {
+    installGlobalDiagnosticsCapture();
     void fetchStatus();
     const intervalId = window.setInterval(() => {
       void fetchStatus();

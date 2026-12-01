@@ -3258,20 +3258,54 @@ export const apiClient = {
 
   async getIpRules(params: Record<string, unknown> = {}) {
     const query = buildQuery(params);
-    return this.request('GET', `/security/ip-rules${query ? '?' + query : ''}`);
+    return this.request('GET', `/security/ip-rules${query}`);
   },
 
   async createIpRule(data: { ip_address: string; rule_type?: 'deny' | 'allow'; type?: 'block' | 'allow'; reason?: string; notes?: string; duration_minutes?: number; duration_hours?: number }) {
     return this.request('POST', '/security/ip-rules', data);
   },
 
+  async updateIpRule(id: number, data: Record<string, unknown>) {
+    return this.request('PUT', `/security/ip-rules/${id}`, data);
+  },
+
+  async unblockIpRule(id: number, reason?: string) {
+    return this.request('POST', `/security/ip-rules/${id}/unblock`, { reason });
+  },
+
+  async emergencyUnblockIp(ip_address: string, reason?: string) {
+    return this.request('POST', '/security/emergency-unblock', { ip_address, reason });
+  },
+
   async deleteIpRule(id: number) {
     return this.request('DELETE', `/security/ip-rules/${id}`);
   },
 
+  async getSecurityEvents(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/security/events${query}`);
+  },
+
+  async getSecuritySettings() {
+    return this.request('GET', '/security/settings');
+  },
+
+  async updateSecuritySettings(data: Record<string, unknown>) {
+    return this.request('PUT', '/security/settings', data);
+  },
+
+  async exportSecurityReport(report: 'events' | 'rules' = 'events'): Promise<Blob> {
+    const token = useAuthStore.getState().token;
+    const res = await fetch(`${API_BASE}/security/export?report=${report}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to export security report.');
+    return res.blob();
+  },
+
   async getLoginAttempts(params: Record<string, unknown> = {}) {
     const query = buildQuery(params);
-    return this.request('GET', `/security/login-attempts${query ? '?' + query : ''}`);
+    return this.request('GET', `/security/login-attempts${query}`);
   },
 
   async getActiveSessionsAdmin(params: Record<string, unknown> = {}) {
@@ -3798,6 +3832,60 @@ export const apiClient = {
   async getMaintenanceHistory(params: Record<string, unknown> = {}) {
     const query = buildQuery(params);
     return this.request('GET', `/system/maintenance/history${query}`);
+  },
+
+  // ---------------------------------------------------------------------------
+  // Production Diagnostics & Debug Mode
+  // ---------------------------------------------------------------------------
+
+  async getDiagnosticsStatus() {
+    return this.request('GET', '/admin/debug/status');
+  },
+
+  async enableDiagnostics(payload: { duration_minutes?: number | null; reason?: string }) {
+    return this.request('POST', '/admin/debug/enable', payload);
+  },
+
+  async temporaryEnableDiagnostics(duration_minutes: number, reason?: string) {
+    return this.request('POST', '/admin/debug/temporary-enable', { duration_minutes, reason });
+  },
+
+  async disableDiagnostics(reason?: string) {
+    return this.request('POST', '/admin/debug/disable', { reason });
+  },
+
+  async updateDiagnosticsSettings(payload: Record<string, unknown>) {
+    return this.request('PUT', '/admin/debug/settings', payload);
+  },
+
+  async getDiagnosticsEvents(params: Record<string, unknown> = {}) {
+    const query = buildQuery(params);
+    return this.request('GET', `/admin/debug/events${query}`);
+  },
+
+  async getDiagnosticsEventDetail(id: number) {
+    return this.request('GET', `/admin/debug/events/${id}`);
+  },
+
+  async resolveDiagnosticsEvent(id: number, payload: { status?: 'reviewed' | 'resolved'; resolution_notes?: string }) {
+    return this.request('POST', `/admin/debug/events/${id}/resolve`, payload);
+  },
+
+  async reopenDiagnosticsEvent(id: number) {
+    return this.request('POST', `/admin/debug/events/${id}/reopen`);
+  },
+
+  async exportDiagnosticsEvents(): Promise<Blob> {
+    const token = useAuthStore.getState().token;
+    const res = await fetch(`${API_BASE}/admin/debug/events-export`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to export diagnostics report.');
+    return res.blob();
+  },
+
+  async getDiagnosticsHealth() {
+    return this.request('GET', '/admin/debug/health');
   },
 };
 

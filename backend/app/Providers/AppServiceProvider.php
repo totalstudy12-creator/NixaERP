@@ -22,8 +22,11 @@ use Illuminate\Auth\Events\Logout as AuthLogout;
 use Illuminate\Auth\Events\PasswordReset as AuthPasswordReset;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Queue\Events\JobFailed;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -49,6 +52,34 @@ class AppServiceProvider extends ServiceProvider
         $this->registerAuditObservers();
         $this->registerAuthAuditListeners();
         $this->registerSchedulerTracking();
+        $this->registerDiagnosticsListeners();
+    }
+
+    private function registerDiagnosticsListeners(): void
+    {
+        DB::listen(function ($query) {
+            if ($query->time >= 300) {
+                try {
+                    app(\App\Services\DiagnosticsService::class)->recordSlowQuery($query->sql, $query->time);
+                } catch (\Throwable) {
+                    // Non-fatal
+                }
+            }
+        });
+
+        Queue::failing(function (JobFailed $event) {
+            try {
+                app(\App\Services\DiagnosticsService::class)->recordEvent([
+                    'category'        => 'queue_failure',
+                    'severity'        => 'error',
+                    'exception_class' => get_class($event->exception),
+                    'message'         => 'Queue job failed (' . $event->job->resolveName() . '): ' . $event->exception->getMessage(),
+                    'module'          => 'Queue',
+                ]);
+            } catch (\Throwable) {
+                // Non-fatal
+            }
+        });
     }
 
     /**

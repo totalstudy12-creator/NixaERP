@@ -99,6 +99,7 @@ class ApiRouteSecurityInventoryTest extends TestCase
             'GET api/locations/states',
             'GET api/locations/districts',
             'GET api/locations/all',
+            'POST api/diagnostics/frontend-error',
         ];
 
         foreach (Route::getRoutes() as $route) {

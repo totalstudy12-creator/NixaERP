@@ -1,5 +1,6 @@
 import { Component, ReactNode, ErrorInfo } from 'react';
 import { FiAlertTriangle, FiRefreshCw, FiHome } from 'react-icons/fi';
+import { reportFrontendError } from '../utils/diagnosticsReporter';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -9,14 +10,14 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
-  errorInfo: ErrorInfo | null;
+  incidentId: string | null;
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
   public state: ErrorBoundaryState = {
     hasError: false,
     error: null,
-    errorInfo: null,
+    incidentId: null,
   };
 
   public static getDerivedStateFromError(error: Error): Partial<ErrorBoundaryState> {
@@ -24,13 +25,20 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    this.setState({ errorInfo });
-    // Safe console logging for debugging without exposing secrets
-    console.error('ErrorBoundary caught an unhandled component error:', error, errorInfo);
+    void reportFrontendError({
+      message: error.message || 'Unhandled React component crash',
+      error_type: 'ReactErrorBoundary',
+      component: errorInfo.componentStack?.split('\n')[1]?.trim() || 'ErrorBoundary',
+      stack: error.stack,
+    }).then((incidentId) => {
+      if (incidentId) {
+        this.setState({ incidentId });
+      }
+    });
   }
 
   private handleReset = () => {
-    this.setState({ hasError: false, error: null, errorInfo: null });
+    this.setState({ hasError: false, error: null, incidentId: null });
   };
 
   private handleGoHome = () => {
@@ -55,9 +63,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
               An unexpected error occurred while rendering this view. Your session and data are intact.
             </p>
 
-            {this.state.error && (
-              <div className="mt-4 rounded-xl bg-slate-50 p-3 text-left font-mono text-xs text-slate-700 max-h-32 overflow-auto border border-slate-200">
-                {this.state.error.message}
+            {this.state.incidentId && (
+              <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-700 border border-slate-200">
+                Reference ID: <code className="font-mono font-bold text-indigo-700">{this.state.incidentId}</code>
               </div>
             )}
 

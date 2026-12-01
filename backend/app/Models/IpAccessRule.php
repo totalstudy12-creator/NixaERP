@@ -13,22 +13,43 @@ class IpAccessRule extends Model
     protected $table = 'ip_access_rules';
 
     protected $fillable = [
+        'company_id',
         'ip_address',
         'type',
+        'block_scope',
+        'is_permanent',
+        'risk_score',
+        'hit_count',
+        'last_hit_at',
         'reason',
         'notes',
         'created_by',
+        'updated_by',
+        'unblocked_by',
+        'unblocked_at',
+        'unblock_reason',
         'is_active',
         'expires_at',
     ];
 
     protected $casts = [
-        'is_active' => 'boolean',
-        'expires_at' => 'datetime',
+        'company_id'   => 'integer',
+        'is_permanent' => 'boolean',
+        'risk_score'   => 'integer',
+        'hit_count'    => 'integer',
+        'last_hit_at'  => 'datetime',
+        'is_active'    => 'boolean',
+        'expires_at'   => 'datetime',
+        'unblocked_at' => 'datetime',
     ];
 
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function unblockedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'unblocked_by');
     }
 }

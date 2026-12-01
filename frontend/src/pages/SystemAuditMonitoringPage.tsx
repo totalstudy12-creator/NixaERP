@@ -15,12 +15,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { ProductionDiagnosticsTab } from '../components/monitoring/ProductionDiagnosticsTab';
 
 /* ============================================================================
  * TYPES
  * ========================================================================== */
 
-type ActiveTab = 'overview' | 'audit' | 'api' | 'errors' | 'security' | 'health' | 'integrity';
+type ActiveTab = 'overview' | 'audit' | 'api' | 'errors' | 'diagnostics' | 'security' | 'health' | 'integrity';
 
 type DatePreset = '24h' | 'today' | 'yesterday' | '7d' | '30d' | 'custom';
 
@@ -61,8 +62,9 @@ const TABS: Array<{ id: ActiveTab; label: string; icon: React.ElementType }> = [
   { id: 'overview',   label: 'Overview Dashboard',   icon: Activity },
   { id: 'audit',      label: 'Activity Audit',       icon: FileText },
   { id: 'api',        label: 'API Telemetry',        icon: Zap },
-  { id: 'errors',     label: 'Errors & Exceptions',  icon: AlertTriangle },
-  { id: 'security',   label: 'Security Events',      icon: ShieldAlert },
+  { id: 'errors',      label: 'Errors & Exceptions',    icon: AlertTriangle },
+  { id: 'diagnostics', label: 'Production Diagnostics', icon: ShieldAlert },
+  { id: 'security',    label: 'Security Events',        icon: ShieldAlert },
   { id: 'health',     label: 'System Health',        icon: Server },
   { id: 'integrity',  label: 'Integrity & Retention', icon: Shield },
 ];
@@ -314,7 +316,8 @@ export function SystemAuditMonitoringPage() {
     can('view audit logs') ||
     can('view dashboard login activity') ||
     can('view admin login activity');
-  const canViewPage = canViewMonitoring || canViewAudit;
+  const canViewDiagnostics = isSuperAdmin || can('debug.view') || can('debug.view_errors');
+  const canViewPage = canViewMonitoring || canViewAudit || canViewDiagnostics;
 
   const canManage = isSuperAdmin || can('system.monitoring.manage');
   const canExport = isSuperAdmin || can('system.audit.export') || can('audit_logs.export') || can('audit.export');
@@ -322,11 +325,12 @@ export function SystemAuditMonitoringPage() {
 
   const availableTabs = useMemo(() => {
     return TABS.filter((tab) => {
+      if (tab.id === 'diagnostics') return canViewDiagnostics;
       if (tab.id === 'audit' || tab.id === 'security') return canViewAudit || canViewMonitoring;
       if (tab.id === 'integrity') return canVerifyIntegrity || canViewMonitoring;
       return canViewMonitoring;
     });
-  }, [canViewAudit, canViewMonitoring, canVerifyIntegrity]);
+  }, [canViewAudit, canViewMonitoring, canVerifyIntegrity, canViewDiagnostics]);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
     if (canViewMonitoring) return 'overview';
@@ -1646,6 +1650,10 @@ export function SystemAuditMonitoringPage() {
       {/* ------------------------------------------------------------------
        * TAB: HEALTH
        * -------------------------------------------------------------- */}
+      {activeTab === 'diagnostics' && canViewDiagnostics && (
+        <ProductionDiagnosticsTab />
+      )}
+
       {activeTab === 'health' && (
         <div className="space-y-6">
           <div className="flex items-center justify-between">
