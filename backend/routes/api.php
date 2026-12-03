@@ -765,8 +765,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('biometric/devices/{device}/restart',  [BiometricDeviceController::class, 'restart'])->middleware('permission:biometric.devices.manage');
     Route::post('biometric/devices/{device}/configure-wifi', [BiometricDeviceController::class, 'configureWifi'])->middleware('permission:biometric.devices.network.manage');
     Route::get('biometric/devices/{device}/commands',  [BiometricDeviceController::class, 'commands'])->middleware('permission:biometric.devices.audit.view');
+    Route::get('biometric/devices/{device}/commands/{uuid}', [BiometricDeviceController::class, 'commandStatus'])->middleware('permission:biometric.devices.view,biometric.devices.audit.view,biometric.fingerprints.enroll,biometric.fingerprints.delete,biometric.devices.firmware.update,biometric.devices.network.manage,biometric.devices.manage');
     Route::put('biometric/devices/{device}',           [BiometricDeviceController::class, 'update'])->middleware('permission:biometric.devices.manage');
-    Route::delete('biometric/devices/{device}',        [BiometricDeviceController::class, 'destroy'])->middleware('permission:biometric.devices.manage');
+    Route::delete('biometric/devices/{device}',        [BiometricDeviceController::class, 'destroy'])->middleware('permission:biometric.devices.delete,biometric.devices.manage');
 
     // Fingerprint Management
     Route::get('biometric/devices/{device}/enrollments',     [BiometricEnrollmentController::class, 'index'])->middleware('permission:biometric.fingerprints.view');

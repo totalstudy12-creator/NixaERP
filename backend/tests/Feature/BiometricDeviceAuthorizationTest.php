@@ -110,4 +110,41 @@ class BiometricDeviceAuthorizationTest extends TestCase
         $device = BiometricDevice::where('device_uid', 'ESP32-NEW-ZERO-TOUCH')->firstOrFail();
         $this->assertSame(hash('sha256', $response->json('device_token')), $device->api_token_hash);
     }
+
+    public function test_device_heartbeat_persists_all_telemetry_fields(): void
+    {
+        $token = 'telemetry-device-token';
+        $device = BiometricDevice::factory()->create([
+            'api_token_hash' => hash('sha256', $token),
+        ]);
+
+        $this->withToken($token)->postJson('/api/biometric/device/heartbeat', [
+            'device_uid'       => $device->device_uid,
+            'cpu'              => 94,
+            'memory'           => 30,
+            'flash'            => 46,
+            'free_heap'        => 249112,
+            'enrolled_count'   => 12,
+            'temperature'      => 44.3,
+            'uptime'           => '0d 1h 2m',
+            'wifi_signal'      => -24,
+            'power'            => 'External',
+            'ip_address'       => '192.168.1.50',
+            'firmware_version' => 'v2.2.0',
+        ])->assertOk()->assertJsonPath('status', 'ok');
+
+        $device->refresh();
+        $this->assertSame(94, (int) $device->cpu);
+        $this->assertSame(30, (int) $device->memory);
+        $this->assertSame(46, (int) $device->flash);
+        $this->assertSame(249112, (int) $device->free_heap);
+        $this->assertSame(12, (int) $device->enrolled_count);
+        $this->assertEqualsWithDelta(44.3, (float) $device->temperature, 0.05);
+        $this->assertSame('0d 1h 2m', $device->uptime);
+        $this->assertSame(-24, (int) $device->signal);
+        $this->assertSame('Connected', $device->wifi);
+        $this->assertSame('External', $device->power);
+        $this->assertSame('192.168.1.50', $device->ip_address);
+        $this->assertSame('v2.2.0', $device->firmware_version);
+    }
 }

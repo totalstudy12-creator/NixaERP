@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Attendance;
 use App\Models\Employee;
 use App\Models\Payroll;
+use App\Services\AttendancePolicyService;
 use App\Services\TenantContext;
 use App\Models\Shift;
 use App\Models\Loan;
@@ -174,14 +175,13 @@ class PayrollController extends Controller
             ->whereMonth('date', $month)
             ->get();
 
-        // --- Configurable values (with defaults) ---
-        $graceMinutes      = (int) ($employee->grace_period_minutes ?? $this->getConfig('grace_period_minutes', 10));
-        $halfDayHours      = (float) $this->getConfig('half_day_hours', 6);
-        $workingHoursPerDay = (float) $this->getConfig('working_hours_per_day', 12);
-
-        // Shift times – use employee's assigned shift or company defaults
-        $shiftStart = $employee->shift_start_time ?: $this->getConfig('default_shift_start', '09:00:00');
-        $shiftEnd   = $employee->shift_end_time   ?: $this->getConfig('default_shift_end', '18:00:00');
+        // --- Configurable policy values (resolved via shared AttendancePolicyService) ---
+        $policy = app(AttendancePolicyService::class)->resolveForEmployee($employee);
+        $graceMinutes       = $policy['grace_minutes'];
+        $halfDayHours       = $policy['half_day_hours'];
+        $workingHoursPerDay = $policy['working_hours_per_day'];
+        $shiftStart         = $policy['shift_start'];
+        $shiftEnd           = $policy['shift_end'];
 
         // Percentage / amount settings
         $hraPercent   = (float) $this->getConfig('hra_percent', 0);
@@ -211,22 +211,53 @@ class PayrollController extends Controller
                 $dateStr = $att->date instanceof Carbon ? $att->date->toDateString() : (string)$att->date;
                 $status  = $att->status ?? '';
 
-                $workedSec = $att->worked_seconds ?? 0;
-                $lateSec   = $att->late_seconds   ?? 0;
-                $otSec     = $att->overtime_seconds ?? 0;
+                $workedSec = (int) ($att->worked_seconds ?? 0);
+                $lateSec   = (int) ($att->late_seconds   ?? 0);
+                $otSec     = (int) ($att->overtime_seconds ?? 0);
 
-                // Compute from IN/OUT times if not pre‑calculated
-                if ($workedSec <= 0 && $att->in_time && $att->out_time) {
-                    $inTs  = strtotime($att->in_time);
-                    $outTs = strtotime($att->out_time);
-                    if ($inTs && $outTs) {
-                        $workedSec     = max(0, $outTs - $inTs);
-                        $shiftStartTs  = strtotime($shiftStart);
-                        $shiftEndTs    = strtotime($shiftEnd);
-                        $graceSec      = $graceMinutes * 60;
-                        $lateSec       = max(0, $inTs - ($shiftStartTs + $graceSec));
-                        $otSec         = max(0, $outTs - $shiftEndTs);
+                // Compute from `attendances.check_in` / `check_out` / `overtime` (minutes)
+                // with fallback to legacy `in_time` / `out_time` columns.
+                $inStr  = $att->check_in ?: ($att->in_time ?? null);
+                $outStr = $att->check_out ?: ($att->out_time ?? null);
+                $attDate = $att->date ? Carbon::parse($att->date)->format('Y-m-d') : null;
+
+                if ($inStr && $attDate) {
+                    $inNorm = AttendancePolicyService::normalizeTime((string) $inStr);
+                    if ($inNorm !== null) {
+                        $inDt = Carbon::parse($attDate . ' ' . $inNorm);
+                        $window = AttendancePolicyService::shiftWindowForDate($attDate, $shiftStart, $shiftEnd);
+
+                        if ($lateSec <= 0) {
+                            $graceDeadline = $window['start']->copy()->addMinutes($graceMinutes);
+                            if ($inDt->greaterThan($graceDeadline)) {
+                                $lateSec = (int) $graceDeadline->diffInSeconds($inDt, false);
+                            }
+                        }
+
+                        if ($outStr) {
+                            $outNorm = AttendancePolicyService::normalizeTime((string) $outStr);
+                            if ($outNorm !== null) {
+                                $outDt = Carbon::parse($attDate . ' ' . $outNorm);
+                                if ($outDt->lessThan($inDt)) {
+                                    $outDt->addDay();
+                                }
+                                if ($workedSec <= 0) {
+                                    $workedSec = max(0, (int) $inDt->diffInSeconds($outDt, false));
+                                }
+                                if ($otSec <= 0) {
+                                    if ($att->overtime !== null && (int) $att->overtime > 0) {
+                                        $otSec = (int) $att->overtime * 60;
+                                    } elseif ($outDt->greaterThan($window['end'])) {
+                                        $otSec = (int) $window['end']->diffInSeconds($outDt, false);
+                                    }
+                                }
+                            }
+                        }
                     }
+                }
+
+                if ($otSec <= 0 && $att->overtime !== null && (int) $att->overtime > 0) {
+                    $otSec = (int) $att->overtime * 60;
                 }
 
                 $totalWorkedSeconds   += $workedSec;

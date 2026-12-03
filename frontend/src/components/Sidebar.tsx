@@ -160,7 +160,7 @@ const rawMenuSections: MenuSection[] = [
     items: [
       { icon: FiUsers, label: 'Employees', path: '/employees', permissions: ['employees.view', 'view employees'] },
       { icon: FiCalendar, label: 'Attendance', path: '/attendance', permissions: ['attendance.view', 'view attendance'] },
-      { icon: FiServer, label: 'Biometric Devices', path: '/hr/biometric-devices', permissions: ['biometric.devices.view', 'view attendance', 'view biometric devices'] },
+      { icon: FiServer, label: 'Biometric Devices', path: '/hr/biometric-devices', permissions: ['biometric.devices.view', 'view biometric devices', 'biometric.devices.manage', 'manage biometric devices'] },
       { icon: FiCreditCard, label: 'Payroll', path: '/payroll', permissions: ['payroll.view', 'view payroll'] },
       { icon: FiUsers, label: 'HR Payroll', path: '/hr-payroll', permissions: ['payroll.view', 'view hr'] },
       { icon: FiUserCheck, label: 'Recruitment', path: '/recruitment', permissions: ['employees.view', 'view employees'] },
@@ -523,7 +523,7 @@ export function Sidebar({ isOpen = true, onClose }: SidebarProps) {
                   </span>
                   <span className="text-[11px] font-semibold text-slate-200">System Online</span>
                 </div>
-                <p className="mt-0.5 truncate text-[10px] text-slate-400">NixaERP v2.3.3 </p>
+                <p className="mt-0.5 truncate text-[10px] text-slate-400">NixaERP v2.3.4 </p>
               </div>
               <Link
                 to="/ai-assistant"

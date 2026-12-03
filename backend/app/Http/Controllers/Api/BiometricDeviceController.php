@@ -5,11 +5,16 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\BiometricCommand;
 use App\Models\BiometricDevice;
+use App\Models\Branch;
+use App\Models\Employee;
+use App\Models\EmployeeBiometricEnrollment;
+use App\Services\AuditLogger;
 use App\Services\BiometricCommandService;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 
 class BiometricDeviceController extends Controller
 {
@@ -21,23 +26,28 @@ class BiometricDeviceController extends Controller
     }
 
     /**
-     * List all biometric devices with real-time online status and tenant scoping.
+     * List all biometric devices with real-time online status and strict tenant scoping.
      */
     public function index(Request $request)
     {
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(
+            $request->filled('company_id') ? (int) $request->input('company_id') : null,
+            ($request->filled('branch_id') && $request->input('branch_id') !== 'all') ? (int) $request->input('branch_id') : null
+        );
+
         $query = BiometricDevice::with(['branch:id,name', 'company:id,name']);
 
-        // Tenant filtering
-        if ($request->filled('company_id')) {
-            $query->where('company_id', $request->input('company_id'));
+        // Authoritative tenant filtering
+        if ($scopedCompanyId !== null) {
+            $query->where('company_id', $scopedCompanyId);
         }
-        if ($request->filled('branch_id')) {
-            $query->where('branch_id', $request->input('branch_id'));
+        if ($scopedBranchId !== null) {
+            $query->where('branch_id', $scopedBranchId);
         }
 
         // Search
         if ($request->filled('search')) {
-            $s = trim($request->input('search'));
+            $s = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], trim((string) $request->input('search')));
             $query->where(function ($q) use ($s) {
                 $q->where('name', 'like', "%{$s}%")
                     ->orWhere('device_uid', 'like', "%{$s}%")
@@ -79,6 +89,7 @@ class BiometricDeviceController extends Controller
                 'ip'                     => $device->ip_address ?? '—',
                 'status'                 => $isOnline ? 'online' : 'offline',
                 'is_online'              => $isOnline,
+                'is_paired'              => !empty($device->api_token_hash),
                 'firmware_version'       => $device->firmware_version ?? 'v1.0.0',
                 'last_sync_at'           => $device->last_sync_at?->toIso8601String(),
                 'lastSync'               => $device->last_sync_at ? $device->last_sync_at->diffForHumans() : 'Never',
@@ -105,6 +116,7 @@ class BiometricDeviceController extends Controller
     public function show(Request $request, $id)
     {
         $device = BiometricDevice::with(['branch', 'company'])->findOrFail($id);
+        TenantContext::authorize($device);
 
         $recentCommands = BiometricCommand::where('biometric_device_id', $device->id)
             ->with('user:id,name,email')
@@ -135,6 +147,7 @@ class BiometricDeviceController extends Controller
                 'firmware_version'    => $device->firmware_version ?? 'v1.0.0',
                 'status'              => $device->is_online ? 'online' : 'offline',
                 'is_online'           => $device->is_online,
+                'is_paired'           => !empty($device->api_token_hash),
                 'last_sync_at'        => $device->last_sync_at?->toIso8601String(),
                 'last_sync_human'     => $device->last_sync_at ? $device->last_sync_at->diffForHumans() : 'Never',
                 'wifi'                => $device->wifi ?? 'Disconnected',
@@ -155,9 +168,10 @@ class BiometricDeviceController extends Controller
     }
 
     /**
-     * Register a new device (or update existing) and issue permanent device token.
-     * Supports Sanctum user session (from web UI), hardware provisioning key, or
-     * first-time handshake pairing for pre-registered devices.
+     * Register a new device (or securely re-pair/rotate existing) and issue device token.
+     * Supports Sanctum admin user (tenant-scoped), hardware provisioning key,
+     * unpaired pre-registered devices (api_token_hash == null), or already-paired
+     * hardware presenting its valid current Bearer/X-Device-Token.
      */
     public function register(Request $request)
     {
@@ -173,7 +187,18 @@ class BiometricDeviceController extends Controller
             'ip_address'        => 'nullable|ip',
         ]);
 
-        // 1. Authenticated Sanctum admin/user check
+        if (!empty($validated['branch_id'])) {
+            $branch = Branch::find($validated['branch_id']);
+            if (!$branch || (int) $branch->company_id !== (int) $validated['company_id']) {
+                return response()->json([
+                    'message' => 'Selected branch does not belong to the specified company.',
+                ], 422);
+            }
+        }
+
+        $existingDevice = BiometricDevice::where('device_uid', $validated['device_uid'])->first();
+
+        // 1. Authenticated Sanctum admin/user check (strictly tenant-scoped)
         $user = $request->user('sanctum') ?? $request->user();
         $isAuthorizedUser = $user && (
             $user->hasPermission('register biometric device') ||
@@ -182,22 +207,81 @@ class BiometricDeviceController extends Controller
             $user->hasRole('Admin')
         );
 
+        if ($isAuthorizedUser) {
+            TenantContext::resolveScope(
+                (int) $validated['company_id'],
+                !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null,
+                $user
+            );
+            if ($existingDevice) {
+                TenantContext::authorize($existingDevice, $user);
+            }
+        }
+
         // 2. Hardware Pre-Shared Provisioning Key
-        $configuredProvisionKey = config('services.biometric.provisioning_key')
-            ?: env('BIOMETRIC_PROVISIONING_KEY')
-            ?: 'nixa_bio_hw_provision_key_v1';
+        $configuredProvisionKey = (string) (config('services.biometric.provisioning_key') ?? '');
         $suppliedKey = $request->header('X-Provisioning-Key')
             ?? $request->input('provisioning_key')
             ?? $request->bearerToken();
-        $isValidProvisioningKey = $suppliedKey && hash_equals((string) $configuredProvisionKey, (string) $suppliedKey);
+        $isValidProvisioningKey = $configuredProvisionKey !== ''
+            && $suppliedKey !== null
+            && $suppliedKey !== ''
+            && hash_equals($configuredProvisionKey, (string) $suppliedKey);
 
-        // 3. Pre-registered hardware unit waiting for initial pairing or existing known device
-        $existingDevice = BiometricDevice::where('device_uid', $validated['device_uid'])->first();
+        // 3. Unpaired pre-registered hardware unit OR device presenting its valid current token
         $isUnpairedPreRegistered = $existingDevice && empty($existingDevice->api_token_hash);
-        $isExistingApprovedDevice = $existingDevice && ((int) $existingDevice->company_id === (int) $validated['company_id']);
+        $suppliedDeviceToken = $request->bearerToken() ?? $request->header('X-Device-Token');
+        $isValidExistingDeviceToken = $existingDevice
+            && !empty($existingDevice->api_token_hash)
+            && !empty($suppliedDeviceToken)
+            && hash_equals($existingDevice->api_token_hash, hash('sha256', (string) $suppliedDeviceToken));
 
-        if (! $isAuthorizedUser && ! $isValidProvisioningKey && ! $isUnpairedPreRegistered && ! $isExistingApprovedDevice) {
+        if (! $isAuthorizedUser && ! $isValidProvisioningKey && ! $isUnpairedPreRegistered && ! $isValidExistingDeviceToken) {
             return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        // Enforce immutable company & branch binding against firmware payload spoofing
+        if ($existingDevice && ! $isAuthorizedUser) {
+            if ((int) $existingDevice->company_id !== (int) $validated['company_id']) {
+                try {
+                    AuditLogger::log(
+                        module: 'biometric',
+                        action: 'device.tenant_reassignment_blocked',
+                        status: 'denied',
+                        message: "Blocked company reassignment on {$existingDevice->device_uid} ({$existingDevice->company_id} -> {$validated['company_id']})",
+                        resourceType: 'BiometricDevice',
+                        resourceId: (string) $existingDevice->id,
+                        request: $request
+                    );
+                } catch (\Throwable) {
+                }
+
+                return response()->json([
+                    'message' => 'Unauthorized company reassignment: device is permanently assigned to another company.',
+                ], 403);
+            }
+
+            if ($existingDevice->branch_id !== null && (int) ($validated['branch_id'] ?? 0) !== (int) $existingDevice->branch_id) {
+                try {
+                    AuditLogger::log(
+                        module: 'biometric',
+                        action: 'device.branch_reassignment_blocked',
+                        status: 'denied',
+                        message: "Blocked branch reassignment on {$existingDevice->device_uid} ({$existingDevice->branch_id} -> " . ($validated['branch_id'] ?? 'null') . ')',
+                        resourceType: 'BiometricDevice',
+                        resourceId: (string) $existingDevice->id,
+                        request: $request
+                    );
+                } catch (\Throwable) {
+                }
+
+                return response()->json([
+                    'message' => 'Unauthorized branch reassignment: device is bound to another branch.',
+                ], 403);
+            }
+
+            $validated['company_id'] = $existingDevice->company_id;
+            $validated['branch_id']  = $existingDevice->branch_id;
         }
 
         $device = BiometricDevice::updateOrCreate(
@@ -214,7 +298,9 @@ class BiometricDeviceController extends Controller
         return response()->json([
             'device_id'    => $device->id,
             'device_token' => $deviceToken,
-            'message'      => 'Device registered successfully.'
+            'company_id'   => $device->company_id,
+            'branch_id'    => $device->branch_id,
+            'message'      => 'Device registered successfully.',
         ]);
     }
 
@@ -223,9 +309,10 @@ class BiometricDeviceController extends Controller
      */
     public function resetToken(BiometricDevice $device)
     {
+        TenantContext::authorize($device);
         $device->forceFill(['api_token_hash' => null])->save();
         return response()->json([
-            'message' => "Device '{$device->name}' unpaired successfully. Physical hardware can now re-pair."
+            'message' => "Device '{$device->name}' unpaired successfully. Physical hardware can now re-pair.",
         ]);
     }
 
@@ -275,8 +362,10 @@ class BiometricDeviceController extends Controller
         $pendingCommands = $this->commandService->getPendingCommandsForDevice($device);
 
         return response()->json([
-            'status'   => 'ok',
-            'commands' => $pendingCommands,
+            'status'     => 'ok',
+            'company_id' => $device->company_id,
+            'branch_id'  => $device->branch_id,
+            'commands'   => $pendingCommands,
         ]);
     }
 
@@ -286,14 +375,15 @@ class BiometricDeviceController extends Controller
     public function pendingCommands(Request $request)
     {
         $request->validate([
-            'device_uid' => 'required|string|exists:biometric_devices,device_uid'
+            'device_uid' => 'required|string|exists:biometric_devices,device_uid',
         ]);
 
-        $device = BiometricDevice::where('device_uid', $request->input('device_uid'))->firstOrFail();
+        $device = $request->attributes->get('biometric_device')
+            ?? BiometricDevice::where('device_uid', $request->input('device_uid'))->firstOrFail();
         $commands = $this->commandService->getPendingCommandsForDevice($device);
 
         return response()->json([
-            'commands' => $commands
+            'commands' => $commands,
         ]);
     }
 
@@ -309,7 +399,8 @@ class BiometricDeviceController extends Controller
             'error'      => 'nullable|string|max:1000',
         ]);
 
-        $device = BiometricDevice::where('device_uid', $validated['device_uid'])->firstOrFail();
+        $device = $request->attributes->get('biometric_device')
+            ?? BiometricDevice::where('device_uid', $validated['device_uid'])->firstOrFail();
 
         $command = $this->commandService->acknowledgeCommand(
             $device,
@@ -334,6 +425,8 @@ class BiometricDeviceController extends Controller
      */
     public function restart(Request $request, BiometricDevice $device)
     {
+        TenantContext::authorize($device);
+
         $command = $this->commandService->createCommand(
             $device,
             'restart',
@@ -343,9 +436,10 @@ class BiometricDeviceController extends Controller
         );
 
         return response()->json([
-            'message'    => "Restart command dispatched to {$device->name}.",
-            'command_id' => $command->uuid,
-            'status'     => 'pending',
+            'message'      => "Restart command dispatched to {$device->name}.",
+            'command_id'   => $command->uuid,
+            'command_uuid' => $command->uuid,
+            'status'       => 'pending',
         ]);
     }
 
@@ -355,6 +449,8 @@ class BiometricDeviceController extends Controller
      */
     public function configureWifi(Request $request, BiometricDevice $device)
     {
+        TenantContext::authorize($device);
+
         $validated = $request->validate([
             'ssid'     => 'required|string|min:1|max:64',
             'password' => 'required|string|min:8|max:64',
@@ -372,9 +468,10 @@ class BiometricDeviceController extends Controller
         );
 
         return response()->json([
-            'message'    => "Wi-Fi reconfiguration command queued for {$device->name}.",
-            'command_id' => $command->uuid,
-            'status'     => 'pending',
+            'message'      => "Wi-Fi reconfiguration command queued for {$device->name}.",
+            'command_id'   => $command->uuid,
+            'command_uuid' => $command->uuid,
+            'status'       => 'pending',
         ]);
     }
 
@@ -383,32 +480,36 @@ class BiometricDeviceController extends Controller
      */
     public function clearAllFingerprints(Request $request, BiometricDevice $device)
     {
-        // 1. Queue remote hardware command to empty sensor flash memory
-        $command = $this->commandService->createCommand(
-            $device,
-            'clear_all_fingerprints',
-            [
-                'action'     => 'empty_database',
-                'device_uid' => $device->device_uid,
-            ],
-            Auth::user(),
-            15
-        );
+        TenantContext::authorize($device);
 
-        // 2. Clear enrollment database records for this device
-        \App\Models\EmployeeBiometricEnrollment::where('biometric_device_id', $device->id)->delete();
+        $command = DB::transaction(function () use ($device) {
+            $cmd = $this->commandService->createCommand(
+                $device,
+                'clear_all_fingerprints',
+                [
+                    'action'     => 'empty_database',
+                    'device_uid' => $device->device_uid,
+                ],
+                Auth::user(),
+                15
+            );
 
-        // 3. Reset enrolled count
-        $device->update([
-            'enrolled_count'         => 0,
-            'enrollment_status'      => null,
-            'enrollment_employee_id' => null,
-        ]);
+            EmployeeBiometricEnrollment::where('biometric_device_id', $device->id)->delete();
+
+            $device->update([
+                'enrolled_count'         => 0,
+                'enrollment_status'      => null,
+                'enrollment_employee_id' => null,
+            ]);
+
+            return $cmd;
+        });
 
         return response()->json([
-            'message'    => "Command queued to clear all fingerprints from {$device->name}. Sensor flash and database reset.",
-            'command_id' => $command->uuid,
-            'status'     => 'pending',
+            'message'      => "Command queued to clear all fingerprints from {$device->name}. Sensor flash and database reset.",
+            'command_id'   => $command->uuid,
+            'command_uuid' => $command->uuid,
+            'status'       => 'pending',
         ]);
     }
 
@@ -417,12 +518,66 @@ class BiometricDeviceController extends Controller
      */
     public function commands(Request $request, BiometricDevice $device)
     {
-        $commands = BiometricCommand::where('biometric_device_id', $device->id)
-            ->with('user:id,name,email')
-            ->orderBy('id', 'desc')
-            ->paginate(25);
+        TenantContext::authorize($device);
+
+        $perPage = min(max((int) $request->input('per_page', 25), 5), 100);
+        $query = BiometricCommand::where('biometric_device_id', $device->id)
+            ->with('user:id,name,email');
+
+        if ($request->filled('status') && $request->input('status') !== 'all') {
+            $query->where('status', (string) $request->input('status'));
+        }
+        if ($request->filled('command_type') && $request->input('command_type') !== 'all') {
+            $query->where('command_type', (string) $request->input('command_type'));
+        }
+
+        $commands = $query->orderBy('id', 'desc')->paginate($perPage);
 
         return response()->json($commands);
+    }
+
+    /**
+     * Poll real-time status for a specific remote command (enrollment, OTA, Wi-Fi, reset).
+     */
+    public function commandStatus(Request $request, BiometricDevice $device, string $uuid)
+    {
+        TenantContext::authorize($device);
+
+        $command = BiometricCommand::where('biometric_device_id', $device->id)
+            ->where('uuid', $uuid)
+            ->with('user:id,name,email')
+            ->firstOrFail();
+
+        if (in_array($command->status, ['pending', 'delivered'], true)
+            && $command->expires_at
+            && $command->expires_at->isPast()) {
+            $expired = BiometricCommand::where('id', $command->id)
+                ->whereIn('status', ['pending', 'delivered'])
+                ->where('expires_at', '<', now())
+                ->update([
+                    'status'        => 'expired',
+                    'error_details' => 'Command expired before hardware finished.',
+                ]);
+            if ($expired > 0) {
+                $command->refresh();
+            }
+        }
+
+        return response()->json([
+            'id'               => $command->id,
+            'uuid'             => $command->uuid,
+            'command_type'     => $command->command_type,
+            'payload'          => $command->payload,
+            'status'           => $command->status,
+            'device_ack_at'    => $command->device_ack_at?->toIso8601String(),
+            'execution_result' => $command->execution_result,
+            'error_details'    => $command->error_details,
+            'created_at'       => $command->created_at?->toIso8601String(),
+            'expires_at'       => $command->expires_at?->toIso8601String(),
+            'completed_at'     => $command->completed_at?->toIso8601String(),
+            'device_online'    => $device->is_online,
+            'enrolled_count'   => $device->enrolled_count,
+        ]);
     }
 
     /**
@@ -430,6 +585,8 @@ class BiometricDeviceController extends Controller
      */
     public function update(Request $request, BiometricDevice $device)
     {
+        TenantContext::authorize($device);
+
         $validated = $request->validate([
             'name'             => 'sometimes|string|max:100',
             'branch_id'        => 'sometimes|nullable|exists:branches,id',
@@ -437,17 +594,109 @@ class BiometricDeviceController extends Controller
             'sensor_capacity'  => 'sometimes|integer|min:100|max:5000',
         ]);
 
+        if (array_key_exists('branch_id', $validated) && $validated['branch_id'] !== null) {
+            $branch = Branch::find($validated['branch_id']);
+            if (!$branch || (int) $branch->company_id !== (int) $device->company_id) {
+                return response()->json(['message' => 'Selected branch does not belong to this device company.'], 422);
+            }
+        }
+
         $device->update($validated);
 
         return response()->json($device->load(['branch', 'company']));
     }
 
     /**
-     * Delete a device.
+     * Delete a device and cascade its enrollments/commands safely.
      */
-    public function destroy(BiometricDevice $device)
+    public function destroy(Request $request, BiometricDevice $device)
     {
-        $device->delete();
-        return response()->json(['message' => 'Device deleted successfully.']);
+        TenantContext::authorize($device);
+        $name = $device->name;
+        $uid = $device->device_uid;
+        $devId = $device->id;
+
+        DB::transaction(function () use ($device) {
+            EmployeeBiometricEnrollment::where('biometric_device_id', $device->id)->delete();
+            BiometricCommand::where('biometric_device_id', $device->id)->delete();
+            $device->delete();
+        });
+
+        try {
+            AuditLogger::log(
+                module: 'biometric',
+                action: 'device.deleted',
+                status: 'success',
+                message: "Deleted biometric device {$name} ({$uid})",
+                resourceType: 'BiometricDevice',
+                resourceId: (string) $devId,
+                actor: Auth::user(),
+                request: $request
+            );
+        } catch (\Throwable) {
+        }
+
+        return response()->json(['message' => "Device '{$name}' deleted successfully."]);
+    }
+
+    /**
+     * Request a manual device status/enrollment refresh (tenant-scoped).
+     */
+    public function sync(BiometricDevice $device)
+    {
+        TenantContext::authorize($device);
+
+        return response()->json([
+            'message' => "Device '{$device->name}' sync acknowledged.",
+            'status'  => $device->is_online ? 'online' : 'offline',
+        ]);
+    }
+
+    /**
+     * Update device settings JSON cleanly (tenant-scoped).
+     */
+    public function updateSettings(Request $request, BiometricDevice $device)
+    {
+        TenantContext::authorize($device);
+        $validated = $request->validate([
+            'settings' => 'required|array',
+        ]);
+        $device->update(['settings' => $validated['settings']]);
+
+        return response()->json([
+            'message'  => 'Device settings updated.',
+            'settings' => $device->settings,
+        ]);
+    }
+
+    /**
+     * Legacy admin enroll endpoint bridged safely to enroll_fingerprint command.
+     */
+    public function startEnrollment(Request $request, BiometricDevice $device)
+    {
+        return app(BiometricEnrollmentController::class)->enroll($request, $device);
+    }
+
+    /**
+     * Legacy device polling endpoint fallback (returns safe JSON instead of 500).
+     */
+    public function pendingEnrollment()
+    {
+        return response()->json([
+            'enrollment' => false,
+            'deprecated' => true,
+            'message'    => 'Use GET /api/biometric/device/commands instead.',
+        ]);
+    }
+
+    /**
+     * Legacy device enrollment status fallback (returns 410 Gone instead of 500).
+     */
+    public function updateEnrollmentStatus()
+    {
+        return response()->json([
+            'deprecated' => true,
+            'message'    => 'Use POST /api/biometric/device/commands/{uuid}/ack instead.',
+        ], 410);
     }
 }

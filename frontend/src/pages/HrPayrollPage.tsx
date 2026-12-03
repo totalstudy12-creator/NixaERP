@@ -62,6 +62,7 @@ interface Employee {
   employee_code?: string;
   shift_start_time?: string;
   shift_end_time?: string;
+  grace_period_minutes?: number | null;
   [key: string]: unknown;
 }
 
@@ -302,13 +303,18 @@ export function HrPayrollPage() {
 
   /* -------------------- Shift form -------------------- */
 
-  const [shiftForm, setShiftForm] = useState({ start: '', end: '' });
+  const [shiftForm, setShiftForm] = useState({ start: '', end: '', graceMinutes: '' });
 
   useEffect(() => {
     if (selectedEmployee) {
       setShiftForm({
-        start: selectedEmployee.shift_start_time || '',
-        end: selectedEmployee.shift_end_time || '',
+        start: selectedEmployee.shift_start_time ? selectedEmployee.shift_start_time.slice(0, 5) : '',
+        end: selectedEmployee.shift_end_time ? selectedEmployee.shift_end_time.slice(0, 5) : '',
+        graceMinutes:
+          selectedEmployee.grace_period_minutes !== undefined &&
+          selectedEmployee.grace_period_minutes !== null
+            ? String(selectedEmployee.grace_period_minutes)
+            : '',
       });
     }
   }, [selectedEmployee]);
@@ -322,16 +328,38 @@ export function HrPayrollPage() {
       showError('Validation', 'Both start and end time required.');
       return;
     }
+    const trimmedGrace = shiftForm.graceMinutes.trim();
+    const parsedGrace = trimmedGrace === '' ? null : Number(trimmedGrace);
+    if (parsedGrace !== null && (!Number.isInteger(parsedGrace) || parsedGrace < 0 || parsedGrace > 240)) {
+      showError('Validation', 'Grace period must be between 0 and 240 minutes.');
+      return;
+    }
     if (!selectedEmployee || !selectedEmployeeId) return;
     setSaving(true);
     try {
-      await apiClient.request('PUT', `/employees/${selectedEmployeeId}`, {
+      const payload: Record<string, unknown> = {
         shift_start_time: shiftForm.start,
         shift_end_time: shiftForm.end,
-      });
+      };
+      if (parsedGrace !== null) {
+        payload.grace_period_minutes = parsedGrace;
+      }
+      const updated = await apiClient.request<Partial<Employee>>(
+        'PUT',
+        `/employees/${selectedEmployeeId}`,
+        payload
+      );
       setSelectedEmployee((prev) =>
         prev
-          ? { ...prev, shift_start_time: shiftForm.start, shift_end_time: shiftForm.end }
+          ? {
+              ...prev,
+              shift_start_time: updated?.shift_start_time ?? shiftForm.start,
+              shift_end_time: updated?.shift_end_time ?? shiftForm.end,
+              grace_period_minutes:
+                updated?.grace_period_minutes !== undefined
+                  ? updated.grace_period_minutes
+                  : parsedGrace ?? prev.grace_period_minutes,
+            }
           : null
       );
       showSuccess('Shift updated', 'Shift timing saved.');
@@ -715,7 +743,11 @@ export function HrPayrollPage() {
                         ? `${selectedEmployee.shift_start_time} – ${selectedEmployee.shift_end_time}`
                         : 'Not set'
                     }
-                    sub="Set shift under the Shift settings tab"
+                    sub={
+                      selectedEmployee.grace_period_minutes != null
+                        ? `Grace period: ${selectedEmployee.grace_period_minutes} min`
+                        : 'Set shift under the Shift settings tab'
+                    }
                   />
                   {canViewAdvances && (
                     <OverviewTile
@@ -752,7 +784,7 @@ export function HrPayrollPage() {
                   </CardHeader>
 
                   <CardContent className="bg-white p-4 sm:p-5">
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                       <div className="min-w-0">
                         <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
                           Start time
@@ -775,6 +807,23 @@ export function HrPayrollPage() {
                           type="time"
                           value={shiftForm.end}
                           onChange={(e) => setShiftForm({ ...shiftForm, end: e.target.value })}
+                          disabled={!canEditShift}
+                          className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-700 shadow-sm outline-none transition hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                          Grace period (min)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={240}
+                          placeholder="15"
+                          value={shiftForm.graceMinutes}
+                          onChange={(e) =>
+                            setShiftForm({ ...shiftForm, graceMinutes: e.target.value })
+                          }
                           disabled={!canEditShift}
                           className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-700 shadow-sm outline-none transition hover:border-slate-300 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-500/10 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400"
                         />

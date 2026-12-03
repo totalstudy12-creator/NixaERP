@@ -11,7 +11,7 @@ class BiometricScan extends Model
 
     protected $fillable = [
         'biometric_device_id', 'employee_id', 'scan_time',
-        'scan_type', 'finger_index', 'result', 'confidence', 'raw_data',
+        'scan_type', 'finger_index', 'result', 'confidence', 'raw_data', 'client_event_id',
     ];
 
     protected $casts = [

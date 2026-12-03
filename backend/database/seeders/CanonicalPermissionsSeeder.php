@@ -375,6 +375,7 @@ class CanonicalPermissionsSeeder extends Seeder
             'audit.logs.view',
             'biometric.devices.view',
             'biometric.devices.manage',
+            'biometric.devices.delete',
             'biometric.devices.network.manage',
             'biometric.devices.firmware.update',
             'biometric.devices.audit.view',

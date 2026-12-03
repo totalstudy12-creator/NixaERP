@@ -699,8 +699,8 @@ export const apiClient = {
   // COMPANIES
   // ---------------------------------------------------------------------------
 
-  async getCompanies(page = 1) {
-    return this.request('GET', `/companies?page=${page}`);
+  async getCompanies(page = 1, all = false) {
+    return this.request('GET', all ? '/companies?all=true' : `/companies?page=${page}`);
   },
 
   async createCompany(data: any) {
@@ -1332,8 +1332,19 @@ export const apiClient = {
     return this.request('POST', `/biometric/devices/${deviceId}/configure-wifi`, data);
   },
 
-  async getDeviceCommands(deviceId: number) {
-    return this.request('GET', `/biometric/devices/${deviceId}/commands`);
+  async getDeviceCommands(deviceId: number, params?: { page?: number; per_page?: number; status?: string; command_type?: string }) {
+    const qs = params
+      ? '?' + new URLSearchParams(
+          Object.entries(params)
+            .filter(([, v]) => v !== undefined && v !== '' && v !== 'all')
+            .map(([k, v]) => [k, String(v)])
+        ).toString()
+      : '';
+    return this.request('GET', `/biometric/devices/${deviceId}/commands${qs === '?' ? '' : qs}`);
+  },
+
+  async getDeviceCommandStatus(deviceId: number, commandUuid: string) {
+    return this.request('GET', `/biometric/devices/${deviceId}/commands/${commandUuid}`);
   },
 
   async getDeviceEnrollments(deviceId: number) {
@@ -1391,7 +1402,11 @@ export const apiClient = {
   },
 
   async restartDevice(deviceId: number) {
-    return this.request('POST', `/biometric/device/${deviceId}/restart`);
+    return this.request('POST', `/biometric/devices/${deviceId}/restart`);
+  },
+
+  async resetDeviceToken(deviceId: number) {
+    return this.request('POST', `/biometric/devices/${deviceId}/reset-token`);
   },
 
   async registerDevice(data: {
@@ -1399,6 +1414,9 @@ export const apiClient = {
     name: string;
     company_id: number;
     branch_id?: number;
+    model?: string;
+    sensor_model?: string;
+    sensor_capacity?: number;
     firmware_version: string;
     ip_address?: string;
   }) {
@@ -1412,11 +1430,11 @@ export const apiClient = {
   },
 
   async updateDevice(id: number, data: any) {
-    return this.request('PUT', `/biometric/device/${id}`, data);
+    return this.request('PUT', `/biometric/devices/${id}`, data);
   },
 
   async deleteDevice(id: number) {
-    return this.request('DELETE', `/biometric/device/${id}`);
+    return this.request('DELETE', `/biometric/devices/${id}`);
   },
 
   async getEnrolledFingers(employeeId: number) {
@@ -1791,18 +1809,18 @@ export const apiClient = {
   // BRANCHES
   // ---------------------------------------------------------------------------
 
-  async getBranches(page = 1) {
-    return this.request('GET', `/branches?page=${page}`);
+  async getBranches(page = 1, all = false) {
+    return this.request('GET', all ? '/branches?all=true' : `/branches?page=${page}`);
   },
 
-  async getBranchesByCompany(companyId: number) {
+  async getBranchesByCompany(companyId: number, all = false) {
     if (!Number.isInteger(Number(companyId)) || Number(companyId) <= 0) {
       throw new Error('Invalid company ID.');
     }
 
     return this.request(
       'GET',
-      `/branches${buildQuery({ company_id: companyId })}`
+      `/branches${buildQuery({ company_id: companyId, ...(all ? { all: true } : {}) })}`
     );
   },
 

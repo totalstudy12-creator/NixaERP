@@ -1360,6 +1360,11 @@ class PermissionCanonicalizer
             'label'       => 'Manage Biometric Devices',
             'description' => 'Register, edit, restart, and manage remote commands on biometric devices',
         ],
+        'biometric.devices.delete' => [
+            'group'       => 'Biometric Devices',
+            'label'       => 'Delete Biometric Devices',
+            'description' => 'Permanently remove registered biometric hardware terminals from NixaERP',
+        ],
         'biometric.devices.network.manage' => [
             'group'       => 'Biometric Devices',
             'label'       => 'Manage Device Wi-Fi Network',
@@ -2058,7 +2063,7 @@ class PermissionCanonicalizer
         'manage biometric devices'          => 'biometric.devices.manage',
         'register biometric device'         => 'biometric.devices.manage',
         'update biometric device'           => 'biometric.devices.manage',
-        'delete biometric device'           => 'biometric.devices.manage',
+        'delete biometric device'           => 'biometric.devices.delete',
         'sync biometric device'             => 'biometric.devices.manage',
         'restart biometric device'          => 'biometric.devices.manage',
         'update biometric device settings'  => 'biometric.devices.manage',

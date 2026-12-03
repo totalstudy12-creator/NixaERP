@@ -7,8 +7,10 @@ use App\Models\BiometricDevice;
 use App\Models\Employee;
 use App\Models\EmployeeBiometricEnrollment;
 use App\Services\BiometricCommandService;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class BiometricEnrollmentController extends Controller
 {
@@ -24,6 +26,8 @@ class BiometricEnrollmentController extends Controller
      */
     public function index(Request $request, BiometricDevice $device)
     {
+        TenantContext::authorize($device);
+
         $enrollments = EmployeeBiometricEnrollment::where('biometric_device_id', $device->id)
             ->with(['employee:id,first_name,last_name,employee_code,department_id', 'employee.department:id,name'])
             ->orderBy('finger_slot_id', 'asc')
@@ -56,61 +60,101 @@ class BiometricEnrollmentController extends Controller
      */
     public function enroll(Request $request, BiometricDevice $device)
     {
+        TenantContext::authorize($device);
+
+        $maxCap = (int) ($device->sensor_capacity ?? 1000);
         $validated = $request->validate([
             'employee_id'  => 'required|exists:employees,id',
             'finger_label' => 'nullable|string|max:50',
-            'slot_id'      => 'nullable|integer|min:1|max:1000',
+            'slot_id'      => "nullable|integer|min:1|max:{$maxCap}",
         ]);
 
         $employee = Employee::findOrFail($validated['employee_id']);
+        TenantContext::authorize($employee);
+
+        if ((int) $employee->company_id !== (int) $device->company_id) {
+            return response()->json([
+                'message' => 'Cannot enroll an employee belonging to a different company on this biometric device.',
+            ], 422);
+        }
+
+        if ($device->branch_id !== null && $employee->branch_id !== null && (int) $employee->branch_id !== (int) $device->branch_id) {
+            return response()->json([
+                'message' => 'Cannot enroll an employee belonging to a different branch on this branch-bound biometric device.',
+            ], 422);
+        }
+
         $fingerLabel = $validated['finger_label'] ?? 'Right Thumb';
 
-        // Find next free slot in sensor if not explicitly specified
-        $slotId = $validated['slot_id'] ?? null;
-        if (!$slotId) {
-            $occupiedSlots = EmployeeBiometricEnrollment::where('biometric_device_id', $device->id)
-                ->pluck('finger_slot_id')
-                ->toArray();
+        $result = DB::transaction(function () use ($device, $employee, $validated, $fingerLabel, $maxCap) {
+            $lockedDevice = BiometricDevice::where('id', $device->id)->lockForUpdate()->firstOrFail();
 
-            $maxCapacity = $device->sensor_capacity ?? 1000;
-            for ($i = 1; $i <= $maxCapacity; $i++) {
-                if (!in_array($i, $occupiedSlots, true)) {
-                    $slotId = $i;
-                    break;
+            $slotId = $validated['slot_id'] ?? null;
+            if ($slotId !== null) {
+                $occupiedByOther = EmployeeBiometricEnrollment::where('biometric_device_id', $lockedDevice->id)
+                    ->where('finger_slot_id', $slotId)
+                    ->where('employee_id', '!=', $employee->id)
+                    ->exists();
+                if ($occupiedByOther) {
+                    return ['error' => "Fingerprint slot #{$slotId} is already assigned to another employee on this device."];
+                }
+            } else {
+                $occupiedMap = array_flip(
+                    EmployeeBiometricEnrollment::where('biometric_device_id', $lockedDevice->id)
+                        ->pluck('finger_slot_id')
+                        ->all()
+                );
+
+                for ($i = 1; $i <= $maxCap; $i++) {
+                    if (!isset($occupiedMap[$i])) {
+                        $slotId = $i;
+                        break;
+                    }
                 }
             }
+
+            if (!$slotId) {
+                return ['error' => 'Sensor storage is full. Cannot allocate slot.'];
+            }
+
+            $lockedDevice->update([
+                'enrollment_status'      => 'pending',
+                'enrollment_employee_id' => $employee->id,
+            ]);
+
+            $command = $this->commandService->createCommand(
+                $lockedDevice,
+                'enroll_fingerprint',
+                [
+                    'employee_id'   => $employee->id,
+                    'employee_name' => trim("{$employee->first_name} {$employee->last_name}"),
+                    'slot_id'       => $slotId,
+                    'finger_label'  => $fingerLabel,
+                ],
+                Auth::user(),
+                10
+            );
+
+            return [
+                'command' => $command,
+                'slot_id' => $slotId,
+            ];
+        });
+
+        if (isset($result['error'])) {
+            return response()->json(['message' => $result['error']], 422);
         }
 
-        if (!$slotId) {
-            return response()->json(['message' => 'Sensor storage is full. Cannot allocate slot.'], 422);
-        }
-
-        // Set device pending enrollment flags (for legacy polling compatibility)
-        $device->update([
-            'enrollment_status'      => 'pending',
-            'enrollment_employee_id' => $employee->id,
-        ]);
-
-        // Queue secure remote enrollment command
-        $command = $this->commandService->createCommand(
-            $device,
-            'enroll_fingerprint',
-            [
-                'employee_id'   => $employee->id,
-                'employee_name' => "{$employee->first_name} {$employee->last_name}",
-                'slot_id'       => $slotId,
-                'finger_label'  => $fingerLabel,
-            ],
-            Auth::user(),
-            10
-        );
+        $command = $result['command'];
+        $slotId = $result['slot_id'];
 
         return response()->json([
-            'message'        => "Enrollment command dispatched for {$employee->first_name} {$employee->last_name} at slot #{$slotId}.",
-            'command_id'     => $command->uuid,
-            'slot_id'        => $slotId,
-            'finger_label'   => $fingerLabel,
-            'status'         => 'pending',
+            'message'      => "Enrollment command dispatched for {$employee->first_name} {$employee->last_name} at slot #{$slotId}.",
+            'command_id'   => $command->uuid,
+            'command_uuid' => $command->uuid,
+            'slot_id'      => $slotId,
+            'finger_label' => $fingerLabel,
+            'status'       => 'pending',
         ]);
     }
 
@@ -119,12 +163,13 @@ class BiometricEnrollmentController extends Controller
      */
     public function destroy(Request $request, BiometricDevice $device, $enrollmentId)
     {
+        TenantContext::authorize($device);
+
         $enrollment = EmployeeBiometricEnrollment::where('biometric_device_id', $device->id)
             ->findOrFail($enrollmentId);
 
         $slotId = $enrollment->finger_slot_id;
 
-        // Queue command to delete template from sensor
         $command = $this->commandService->createCommand(
             $device,
             'delete_fingerprint',
@@ -137,13 +182,14 @@ class BiometricEnrollmentController extends Controller
             10
         );
 
-        // Mark enrollment as pending deletion
         $enrollment->update(['status' => 'pending_deletion']);
 
         return response()->json([
-            'message'    => "Deletion command queued for slot #{$slotId}.",
-            'command_id' => $command->uuid,
-            'status'     => 'pending',
+            'message'      => "Deletion command queued for slot #{$slotId}.",
+            'command_id'   => $command->uuid,
+            'command_uuid' => $command->uuid,
+            'slot_id'      => $slotId,
+            'status'       => 'pending',
         ]);
     }
 
@@ -152,17 +198,25 @@ class BiometricEnrollmentController extends Controller
      */
     public function replace(Request $request, BiometricDevice $device, $enrollmentId)
     {
+        TenantContext::authorize($device);
+
         $enrollment = EmployeeBiometricEnrollment::where('biometric_device_id', $device->id)
             ->findOrFail($enrollmentId);
 
         $employee = $enrollment->employee;
+        if (!$employee) {
+            return response()->json([
+                'message' => 'Cannot re-enroll because the associated employee record no longer exists.',
+            ], 422);
+        }
+        TenantContext::authorize($employee);
 
         $command = $this->commandService->createCommand(
             $device,
             'enroll_fingerprint',
             [
                 'employee_id'   => $employee->id,
-                'employee_name' => "{$employee->first_name} {$employee->last_name}",
+                'employee_name' => trim("{$employee->first_name} {$employee->last_name}"),
                 'slot_id'       => $enrollment->finger_slot_id,
                 'finger_label'  => $enrollment->finger_label,
                 'is_replace'    => true,
@@ -172,9 +226,12 @@ class BiometricEnrollmentController extends Controller
         );
 
         return response()->json([
-            'message'    => "Re-enrollment command dispatched for slot #{$enrollment->finger_slot_id}.",
-            'command_id' => $command->uuid,
-            'slot_id'    => $enrollment->finger_slot_id,
+            'message'      => "Re-enrollment command dispatched for slot #{$enrollment->finger_slot_id}.",
+            'command_id'   => $command->uuid,
+            'command_uuid' => $command->uuid,
+            'slot_id'      => $enrollment->finger_slot_id,
+            'finger_label' => $enrollment->finger_label,
+            'status'       => 'pending',
         ]);
     }
 }

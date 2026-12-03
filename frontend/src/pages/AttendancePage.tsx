@@ -1,18 +1,15 @@
 // src/pages/AttendancePage.tsx
-import { useEffect, useState, useCallback, useMemo, memo, lazy, Suspense, useRef } from 'react';
+import { useEffect, useState, useCallback, useMemo, memo, lazy, Suspense } from 'react';
 import {
-  FiRefreshCw, FiDownload, FiUser, FiUsers, FiCheckCircle, FiXCircle,
+  FiRefreshCw, FiDownload, FiUser, FiUsers,
   FiUserCheck, FiUserX, FiSun, FiEye, FiX, FiSearch,
-  FiCalendar, FiClock, FiActivity, FiServer,
-  FiAlertTriangle, FiPlus, FiRotateCcw,
-  FiEdit, FiUserPlus, FiInfo, FiEdit2, FiTrash2,
-  FiSettings, FiLock,
+  FiCalendar, FiClock, FiActivity,
+  FiEdit, FiInfo, FiLock,
 } from 'react-icons/fi';
 import { apiClient } from '../api';
 import { useNotification } from '../components/NotificationContext';
 import { usePermission } from '../hooks/usePermission';
 import { useAuthStore } from '../store/auth';
-import PermissionGate from '../components/PermissionGate';
 
 // ---------- Lazy loaded Offcanvas ----------
 const Offcanvas = lazy(() =>
@@ -115,30 +112,6 @@ interface Company { id: number; name: string; }
 interface Branch { id: number; name: string; company_id: number; }
 interface Department { id: number; name: string; }
 
-interface ESP32Device {
-  id: string;
-  numericId: number;
-  name: string;
-  branch: string;
-  status: 'online' | 'offline' | 'syncing' | 'firmware_update' | 'restarting';
-  wifi: 'Connected' | 'Disconnected' | 'Weak';
-  ip: string;
-  signal: number;
-  power: 'External' | 'Battery';
-  lastSync: string;
-  firmware: string;
-  cpu: number;
-  memory: number;
-  flash: number;
-  temperature: number;
-  uptime: string;
-  restartCount: number;
-  lastRestartReason: string;
-  ping: number;
-  enrollmentStatus?: string;
-  enrollmentEmployeeId?: number;
-}
-
 // ---------- Helpers ----------
 const getStatusColor = (status: AttendanceStatus): string => {
   const map: Record<AttendanceStatus, string> = {
@@ -190,33 +163,9 @@ const formatWorkingHours = (minutes: number): string => {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
 };
 
-const getDeviceStatusInfo = (status: ESP32Device['status']) => {
-  const map = {
-    online: { color: 'bg-emerald-500', text: 'Online', icon: FiCheckCircle },
-    offline: { color: 'bg-rose-500', text: 'Offline', icon: FiXCircle },
-    syncing: { color: 'bg-amber-500', text: 'Syncing', icon: FiRefreshCw },
-    firmware_update: { color: 'bg-blue-500', text: 'Firmware Update', icon: FiDownload },
-    restarting: { color: 'bg-purple-500', text: 'Restarting', icon: FiRotateCcw },
-  };
-  return map[status] || { color: 'bg-rose-500', text: 'Offline', icon: FiXCircle };
-};
-
 // ---------- Skeleton Loaders ----------
 const SkeletonBox = ({ className = '' }: { className?: string }) => (
   <div className={`bg-slate-200 animate-pulse rounded ${className}`} />
-);
-
-const DeviceCardSkeleton = () => (
-  <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-    <SkeletonBox className="h-4 w-20 mb-2" />
-    <SkeletonBox className="h-3 w-32 mb-3" />
-    <div className="space-y-2">
-      <div className="flex justify-between"><SkeletonBox className="h-2 w-12" /><SkeletonBox className="h-2 w-16" /></div>
-      <div className="flex justify-between"><SkeletonBox className="h-2 w-12" /><SkeletonBox className="h-2 w-16" /></div>
-      <div className="flex justify-between"><SkeletonBox className="h-2 w-12" /><SkeletonBox className="h-2 w-16" /></div>
-      <div className="flex justify-between"><SkeletonBox className="h-2 w-12" /><SkeletonBox className="h-2 w-16" /></div>
-    </div>
-  </div>
 );
 
 const CalendarSkeleton = () => (
@@ -284,9 +233,10 @@ const AttendanceCalendar = memo(({ year, month, records, onDayClick }: any) => {
 
 const StatCards = memo(({ todayStats }: any) => {
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
       {[
         { label: 'Present', value: todayStats?.present, icon: FiUserCheck, tone: 'emerald' },
+        { label: 'Half Day', value: todayStats?.half_day, icon: FiClock, tone: 'cyan' },
         { label: 'Absent', value: todayStats?.absent, icon: FiUserX, tone: 'rose' },
         { label: 'Late', value: todayStats?.late, icon: FiClock, tone: 'amber' },
         { label: 'Leave', value: todayStats?.on_leave, icon: FiSun, tone: 'indigo' },
@@ -294,6 +244,7 @@ const StatCards = memo(({ todayStats }: any) => {
         <div key={idx} className="stat-card flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3.5 transition hover:border-slate-200 hover:bg-white hover:shadow-md">
           <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${
             item.tone === 'emerald' ? 'bg-emerald-100 text-emerald-600' :
+            item.tone === 'cyan' ? 'bg-cyan-100 text-cyan-600' :
             item.tone === 'rose' ? 'bg-rose-100 text-rose-600' :
             item.tone === 'amber' ? 'bg-amber-100 text-amber-600' : 'bg-indigo-100 text-indigo-600'
           }`}><item.icon size={16} /></div>
@@ -309,16 +260,6 @@ const StatCards = memo(({ todayStats }: any) => {
 
 // ---------- Main Component ----------
 export function AttendancePage() {
-  const enrollmentTimerRef = useRef<any>(null);
-
-  useEffect(() => {
-    return () => {
-      if (enrollmentTimerRef.current) {
-        clearInterval(enrollmentTimerRef.current);
-        enrollmentTimerRef.current = null;
-      }
-    };
-  }, []);
   const { showSuccess, showError } = useNotification();
   const { can, isSuperAdmin } = usePermission();
   const loadingUser = useAuthStore((s) => s.loadingUser);
@@ -332,17 +273,7 @@ export function AttendancePage() {
   const canEditAttendance     = isSuperAdmin || can('edit attendance');
   const canDeleteAttendance   = isSuperAdmin || can('delete attendance');
 
-  const canViewDevices        = isSuperAdmin || can('view biometric devices');
-  const canRegisterDevice     = isSuperAdmin || can('register biometric device');
-  const canUpdateDevice       = isSuperAdmin || can('update biometric device');
-  const canDeleteDevice       = isSuperAdmin || can('delete biometric device');
-  const canSyncDevice         = isSuperAdmin || can('sync biometric device');
-  const canRestartDevice      = isSuperAdmin || can('restart biometric device');
-  const canEditDeviceSettings = isSuperAdmin || can('update biometric device settings');
-  const canStartEnrollment    = isSuperAdmin || can('start device enrollment');
-
   const canEditAttendanceAny = canCreateAttendance || canEditAttendance || canDeleteAttendance;
-  const canManageDevices = canUpdateDevice || canDeleteDevice || canSyncDevice || canRestartDevice || canEditDeviceSettings;
 
   /* ---- Local state ---- */
   const [loading, setLoading] = useState(false);
@@ -374,65 +305,13 @@ export function AttendancePage() {
   const [showTimeView, setShowTimeView] = useState(false);
   const [selectedRecordForTime, setSelectedRecordForTime] = useState<AttendanceRecord | null>(null);
 
-  /* ---- Devices ---- */
-  const { data: devices, loading: devicesLoading, refresh: refreshDevices } = useApiCache<ESP32Device[]>(
-    'biometric_devices',
-    async () => {
-      if (!canViewDevices) return [];
-      const raw = await apiClient.getBiometricDevices();
-      const list = Array.isArray(raw) ? raw : raw?.data ?? [];
-      return list.map((d: any) => ({
-        id: d.device_uid,
-        numericId: d.id,
-        name: d.name,
-        branch: d.branch?.name || d.branch || 'N/A',
-        status: d.status || 'offline',
-        wifi: d.wifi || (d.status === 'online' ? 'Connected' : 'Disconnected'),
-        ip: d.ip_address || '—',
-        signal: d.signal ?? (d.status === 'online' ? -50 : 0),
-        power: d.power || (d.status === 'online' ? 'External' : 'Battery'),
-        lastSync: d.last_sync_at
-          ? new Date(d.last_sync_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })
-          : '—',
-        firmware: d.firmware_version || '—',
-        cpu: d.cpu || 0,
-        memory: d.memory || 0,
-        flash: d.flash || 0,
-        temperature: d.temperature || 0,
-        uptime: d.uptime || '—',
-        restartCount: d.restartCount || 0,
-        lastRestartReason: d.last_restart_reason || '—',
-        ping: d.ping || 0,
-        enrollmentStatus: d.enrollment_status || null,
-        enrollmentEmployeeId: d.enrollment_employee_id || null,
-      }));
-    }
-  );
 
-  // Add / Edit device modal
-  const [showDeviceModal, setShowDeviceModal] = useState(false);
-  const [editingDevice, setEditingDevice] = useState<ESP32Device | null>(null);
-  const [deviceForm, setDeviceForm] = useState({
-    name: '', device_uid: '', firmware_version: 'v2.0.0', ip_address: '',
-  });
-  const [savingDevice, setSavingDevice] = useState(false);
-
-  // Enrollment
-  const [enrollCompany, setEnrollCompany] = useState<number | ''>('');
-  const [enrollBranch, setEnrollBranch] = useState<number | ''>('');
-  const [enrollDevice, setEnrollDevice] = useState<ESP32Device | null>(null);
-  const [enrollEmployeeId, setEnrollEmployeeId] = useState<number | ''>('');
-  const [enrolling, setEnrolling] = useState(false);
-  const [enrollmentProgress, setEnrollmentProgress] = useState(0);
-  const [enrollmentStep, setEnrollmentStep] = useState('');
-  const [enrolledFingers, setEnrolledFingers] = useState<any[]>([]);
-  const [loadingEnrolled, setLoadingEnrolled] = useState(false);
 
   // Today stats (only fetch if permitted)
   const { data: todayStats, refresh: refreshTodayStats } = useApiCache<{
-    present: number; absent: number; late: number; on_leave: number;
+    present: number; half_day?: number; absent: number; late: number; on_leave: number;
   }>('today_attendance_summary', () => {
-    if (!canViewTodaySummary) return Promise.resolve({ present: 0, absent: 0, late: 0, on_leave: 0 });
+    if (!canViewTodaySummary) return Promise.resolve({ present: 0, half_day: 0, absent: 0, late: 0, on_leave: 0 });
     return apiClient.getTodayAttendanceSummary();
   });
 
@@ -448,7 +327,9 @@ export function AttendancePage() {
 
   // UI toggles
   const [autoAttendanceEnabled, setAutoAttendanceEnabled] = useState(true);
-  const [activeView, setActiveView] = useState<'overview' | 'attendance' | 'devices'>('overview');
+  const [activeView, setActiveView] = useState<'overview' | 'attendance'>(
+    () => (canViewTodaySummary || canViewTodayEmployees || !canViewAttendance ? 'overview' : 'attendance')
+  );
 
   // ---------- Branch filtering ----------
   const filteredBranches = useMemo(() => {
@@ -521,89 +402,7 @@ export function AttendancePage() {
     return () => clearInterval(id);
   }, [activeView, canViewTodaySummary, canViewTodayEmployees, refreshTodayStats, refreshTodayList]);
 
-  // Auto-refresh devices
-  useEffect(() => {
-    if (activeView !== 'devices' || !canViewDevices) return;
-    const interval = setInterval(() => {
-      refreshDevices();
-    }, 15000);
-    return () => clearInterval(interval);
-  }, [activeView, canViewDevices, refreshDevices]);
 
-  // Enrollment data
-  const fetchEnrolledFingers = useCallback(async () => {
-    if (!enrollEmployeeId || !canStartEnrollment) return;
-    setLoadingEnrolled(true);
-    try {
-      const result = await apiClient.getEnrolledFingers(enrollEmployeeId);
-      setEnrolledFingers(Array.isArray(result) ? result : result.data || []);
-    } catch { setEnrolledFingers([]); }
-    finally { setLoadingEnrolled(false); }
-  }, [enrollEmployeeId, canStartEnrollment]);
-
-  useEffect(() => {
-    if (enrollEmployeeId) fetchEnrolledFingers();
-    else setEnrolledFingers([]);
-  }, [enrollEmployeeId, fetchEnrolledFingers]);
-
-  // ----- Enrollment logic -----
-  const enrollableBranches = useMemo(() => {
-    if (!enrollCompany || !branches) return [];
-    return branches.filter(b => b.company_id === Number(enrollCompany));
-  }, [enrollCompany, branches]);
-
-  const enrollableDevices = useMemo(() => {
-    if (!enrollBranch || !devices) return [];
-    const selectedBranchObj = branches?.find(b => b.id === Number(enrollBranch));
-    if (!selectedBranchObj) return [];
-    return devices.filter(d => d.status === 'online' && d.branch === selectedBranchObj.name);
-  }, [enrollBranch, devices, branches]);
-
-  const handleStartEnrollment = async () => {
-    if (!canStartEnrollment) {
-      showError('Permission denied', 'You do not have permission to start enrollment.');
-      return;
-    }
-    if (!enrollDevice || !enrollEmployeeId) {
-      showError('Validation', 'Select a device and employee first.');
-      return;
-    }
-    setEnrolling(true);
-    setEnrollmentProgress(0);
-    setEnrollmentStep('Initiating...');
-    try {
-      await apiClient.startDeviceEnrollment(enrollDevice.numericId, enrollEmployeeId);
-      showSuccess('Enrollment', 'Sent to device. Waiting for fingerprint...');
-
-      const checkStatus = setInterval(async () => {
-        try {
-          await refreshDevices();
-          const raw = await apiClient.getBiometricDevices();
-          const list = Array.isArray(raw) ? raw : raw?.data ?? [];
-          const updatedDevice = list.find((d: any) => d.id === enrollDevice.numericId);
-          if (updatedDevice && !updatedDevice.enrollment_status) {
-            clearInterval(checkStatus);
-            setEnrolling(false);
-            setEnrollmentProgress(100);
-            setEnrollmentStep('Completed');
-            showSuccess('Enrollment', 'Fingerprint registered successfully!');
-            fetchEnrolledFingers();
-          }
-        } catch { /* keep polling */ }
-      }, 2000);
-
-      setTimeout(() => {
-        clearInterval(checkStatus);
-        if (enrolling) {
-          setEnrolling(false);
-          showError('Timeout', 'Enrollment took too long.');
-        }
-      }, 120000);
-    } catch (err: any) {
-      setEnrolling(false);
-      showError('Enrollment failed', err?.message || 'Could not start enrollment.');
-    }
-  };
 
   // ---------- Extended Summary (monthly) ----------
   const summary = useMemo(() => {
@@ -771,124 +570,6 @@ export function AttendancePage() {
     }
   };
 
-  // ---------- Device CRUD ----------
-  const handleSyncDevice = async (numericId: number, name: string) => {
-    if (!canSyncDevice) {
-      showError('Permission denied', 'You do not have permission to sync devices.');
-      return;
-    }
-    try {
-      await apiClient.syncDevice(numericId);
-      showSuccess('Sync', `${name} sync started`);
-      setTimeout(refreshDevices, 2000);
-    } catch (err: any) {
-      showError('Sync failed', err?.message || 'Could not sync device.');
-    }
-  };
-
-  const handleDeviceSettings = async (numericId: number) => {
-    if (!canEditDeviceSettings) {
-      showError('Permission denied', 'You do not have permission to change device settings.');
-      return;
-    }
-    const json = prompt('Settings JSON:', '{"sleep_mode": false}');
-    if (!json) return;
-    try {
-      await apiClient.updateDeviceSettings(numericId, JSON.parse(json));
-      showSuccess('Settings', 'Updated');
-    } catch (err: any) {
-      showError('Settings error', err?.message || 'Could not update settings.');
-    }
-  };
-
-  const handleRestartDevice = async (numericId: number, name: string) => {
-    if (!canRestartDevice) {
-      showError('Permission denied', 'You do not have permission to restart devices.');
-      return;
-    }
-    if (!confirm(`Restart ${name}?`)) return;
-    try {
-      await apiClient.restartDevice(numericId);
-      showSuccess('Restart', `${name} restarting`);
-      setTimeout(refreshDevices, 5000);
-    } catch (err: any) {
-      showError('Restart failed', err?.message || 'Could not restart device.');
-    }
-  };
-
-  const openEditDeviceModal = (device: ESP32Device) => {
-    if (!canUpdateDevice) {
-      showError('Permission denied', 'You do not have permission to edit devices.');
-      return;
-    }
-    setEditingDevice(device);
-    setDeviceForm({
-      name: device.name,
-      device_uid: device.id,
-      firmware_version: device.firmware,
-      ip_address: device.ip !== '—' ? device.ip : '',
-    });
-    setShowDeviceModal(true);
-  };
-
-  const handleSaveDevice = async () => {
-    if (!deviceForm.name || !deviceForm.device_uid) {
-      showError('Validation', 'Name and UID are required.');
-      return;
-    }
-    if (editingDevice && !canUpdateDevice) {
-      showError('Permission denied', 'You do not have permission to edit devices.');
-      return;
-    }
-    if (!editingDevice && !canRegisterDevice) {
-      showError('Permission denied', 'You do not have permission to register devices.');
-      return;
-    }
-    setSavingDevice(true);
-    try {
-      if (editingDevice) {
-        await apiClient.updateDevice(editingDevice.numericId, {
-          name: deviceForm.name,
-          device_uid: deviceForm.device_uid,
-          firmware_version: deviceForm.firmware_version,
-          ip_address: deviceForm.ip_address || null,
-        });
-        showSuccess('Updated', 'Device details saved.');
-      } else {
-        await apiClient.registerDevice({
-          device_uid: deviceForm.device_uid,
-          name: deviceForm.name,
-          company_id: 1,
-          branch_id: 1,
-          firmware_version: deviceForm.firmware_version,
-          ip_address: deviceForm.ip_address || '',
-        });
-        showSuccess('Added', 'Device registered.');
-      }
-      setShowDeviceModal(false);
-      refreshDevices();
-    } catch (err: any) {
-      showError('Save failed', err?.message || 'Could not save device.');
-    } finally {
-      setSavingDevice(false);
-    }
-  };
-
-  const handleDeleteDevice = async (device: ESP32Device) => {
-    if (!canDeleteDevice) {
-      showError('Permission denied', 'You do not have permission to delete devices.');
-      return;
-    }
-    if (!confirm(`Delete device "${device.name}"?`)) return;
-    try {
-      await apiClient.deleteDevice(device.numericId);
-      showSuccess('Deleted', `${device.name} removed.`);
-      refreshDevices();
-    } catch (err: any) {
-      showError('Delete failed', err?.message || 'Could not delete device.');
-    }
-  };
-
   const selectedEmployeeData = useMemo(
     () => employees.find(e => e.id === selectedEmployee),
     [employees, selectedEmployee],
@@ -979,7 +660,6 @@ export function AttendancePage() {
         {[
           { id: 'overview', label: 'Overview', icon: FiActivity, allowed: canViewTodaySummary || canViewTodayEmployees },
           { id: 'attendance', label: 'Attendance', icon: FiCalendar, allowed: canViewAttendance },
-          { id: 'devices', label: 'Devices', icon: FiServer, allowed: canViewDevices },
         ].filter(t => t.allowed).map(item => {
           const Icon = item.icon;
           return (
@@ -1104,7 +784,9 @@ export function AttendancePage() {
                           </span>
                           <span className="text-xs text-slate-500 hidden sm:block">{formatTime(emp.check_in)}</span>
                           <span className="text-xs text-slate-500 hidden sm:block">{formatTime(emp.check_out)}</span>
-                          <span className="text-xs text-slate-400 hidden md:block">{formatWorkingHours(calculateWorkingHours(emp.check_in, emp.check_out))}</span>
+                          <span className="text-xs text-slate-400 hidden md:block">
+                            {emp.working_hours || formatWorkingHours(calculateWorkingHours(emp.check_in, emp.check_out))}
+                          </span>
                         </div>
                       </div>
                     ))
@@ -1163,230 +845,6 @@ export function AttendancePage() {
               </div>
             </div>
           </div>
-        </>
-      )}
-
-      {/* Devices & Enrollment */}
-      {activeView === 'devices' && canViewDevices && (
-        <>
-          <div className="mb-6">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                <span className="grid h-8 w-8 place-items-center rounded-lg bg-cyan-50"><FiServer className="text-cyan-600" /></span>
-                ESP32 Devices
-                <span className="text-xs font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full">{(devices || []).length}</span>
-              </h2>
-              <div className="flex items-center gap-2">
-                {canRegisterDevice && (
-                  <button
-                    onClick={() => { setEditingDevice(null); setDeviceForm({ name: '', device_uid: '', firmware_version: 'v2.0.0', ip_address: '' }); setShowDeviceModal(true); }}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-2 text-sm font-medium text-white shadow-sm hover:bg-cyan-700 transition"
-                  >
-                    <FiPlus size={16} /> Add Device
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {devicesLoading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-                {[...Array(5)].map((_, i) => <DeviceCardSkeleton key={i} />)}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
-                {(devices || []).map(device => {
-                  const statusInfo = getDeviceStatusInfo(device.status);
-                  const StatusIcon = statusInfo.icon;
-                  return (
-                    <div key={device.id} className="group rounded-2xl border border-slate-200 bg-white p-4 shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-300">
-                      <div className="flex items-center justify-between mb-2">
-                        <div>
-                          <span className="font-semibold text-slate-800">{device.name}</span>
-                          <p className="text-[11px] text-slate-400">{device.id}</p>
-                        </div>
-                        <span className={`text-xs font-medium flex items-center gap-1.5 ${
-                          device.status === 'online' ? 'text-emerald-600' : device.status === 'offline' ? 'text-rose-600' : 'text-amber-600'
-                        }`}>
-                          <span className={`w-2 h-2 rounded-full ${statusInfo.color}`} />
-                          {statusInfo.text}
-                          <StatusIcon size={12} />
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-500 space-y-1">
-                        <div className="flex justify-between"><span>Branch:</span><span>{device.branch}</span></div>
-                        <div className="flex justify-between"><span>WiFi:</span><span className={device.wifi === 'Connected' ? 'text-emerald-600' : 'text-rose-600'}>{device.wifi}</span></div>
-                        <div className="flex justify-between"><span>IP:</span><span>{device.ip}</span></div>
-                        <div className="flex justify-between"><span>CPU:</span><span>{device.cpu}</span></div>
-                        <div className="flex justify-between"><span>FLASH:</span><span>{device.flash}</span></div>
-                        <div className="flex justify-between"><span>MEMORY:</span><span>{device.memory}</span></div>
-                        <div className="flex justify-between"><span>TEMPERATURE:</span><span>{device.temperature}</span></div>
-                        <div className="flex justify-between"><span>UP TIME:</span><span>{device.uptime}</span></div>
-                        <div className="flex justify-between"><span>Signal:</span><span>{device.signal} dBm</span></div>
-                        <div className="flex justify-between"><span>Power:</span><span>{device.power}</span></div>
-                        <div className="flex justify-between"><span>Last Sync:</span><span>{device.lastSync}</span></div>
-                        {device.enrollmentStatus === 'pending' && (
-                          <div className="mt-1 text-[11px] bg-purple-50 text-purple-700 rounded-full px-2 py-0.5 inline-flex items-center gap-1">
-                            <FiUserPlus size={10} /> Pending Enrollment (ID: {device.enrollmentEmployeeId})
-                          </div>
-                        )}
-                      </div>
-                      {canManageDevices && (
-                        <div className="mt-3 flex items-center justify-between border-t pt-2 text-xs text-slate-400">
-                          <div className="flex gap-1.5">
-                            {canSyncDevice && (
-                              <button onClick={() => handleSyncDevice(device.numericId, device.name)}
-                                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-cyan-600 transition"
-                                title="Sync">
-                                <FiRefreshCw size={14} />
-                              </button>
-                            )}
-                            {canEditDeviceSettings && (
-                              <button onClick={() => handleDeviceSettings(device.numericId)}
-                                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-cyan-600 transition"
-                                title="Settings">
-                                <FiSettings size={14} />
-                              </button>
-                            )}
-                            {canUpdateDevice && (
-                              <button onClick={() => openEditDeviceModal(device)}
-                                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-blue-600 transition"
-                                title="Edit">
-                                <FiEdit2 size={14} />
-                              </button>
-                            )}
-                            {canRestartDevice && (
-                              <button onClick={() => handleRestartDevice(device.numericId, device.name)}
-                                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 hover:text-rose-600 transition"
-                                title="Restart">
-                                <FiRotateCcw size={14} />
-                              </button>
-                            )}
-                            {canDeleteDevice && (
-                              <button onClick={() => handleDeleteDevice(device)}
-                                className="p-1.5 rounded-lg hover:bg-red-50 text-slate-500 hover:text-red-600 transition"
-                                title="Delete">
-                                <FiTrash2 size={14} />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* ===== Enrollment Section ===== */}
-          {canStartEnrollment && (
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-5 mb-6">
-              <h3 className="font-semibold text-slate-700 mb-4 flex items-center gap-2">
-                <FiUserPlus className="text-purple-500" /> Fingerprint Enrollment
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div>
-                  <div className="space-y-3">
-                    <div>
-                      <label className="text-xs font-medium text-slate-500 mb-1 block">Company</label>
-                      <select value={enrollCompany} onChange={e => { setEnrollCompany(e.target.value ? Number(e.target.value) : ''); setEnrollBranch(''); setEnrollDevice(null); }} className="input-field w-full text-sm">
-                        <option value="">Select Company</option>
-                        {(companies || []).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-xs font-medium text-slate-500 mb-1 block">Branch</label>
-                      <select value={enrollBranch} onChange={e => { setEnrollBranch(e.target.value ? Number(e.target.value) : ''); setEnrollDevice(null); }} disabled={!enrollCompany} className="input-field w-full text-sm">
-                        <option value="">Select Branch</option>
-                        {(enrollableBranches || []).map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="text-xs font-medium text-slate-500 mb-1 block">Online Device</label>
-                      <select
-                        value={enrollDevice?.numericId || ''}
-                        onChange={e => {
-                          const id = Number(e.target.value);
-                          setEnrollDevice(devices?.find(d => d.numericId === id) || null);
-                        }}
-                        disabled={!enrollBranch || enrollableDevices.length === 0}
-                        className="input-field w-full text-sm"
-                      >
-                        <option value="">Select a device</option>
-                        {(enrollableDevices || []).map(d => (
-                          <option key={d.numericId} value={d.numericId}>{d.name}</option>
-                        ))}
-                      </select>
-                      {enrollBranch && enrollableDevices.length === 0 && (
-                        <p className="text-xs text-amber-600 mt-1">No online devices in this branch.</p>
-                      )}
-                    </div>
-                    <div>
-                      <label className="text-xs font-medium text-slate-500 mb-1 block">Employee</label>
-                      <select value={enrollEmployeeId} onChange={e => setEnrollEmployeeId(e.target.value ? Number(e.target.value) : '')} className="input-field w-full text-sm" disabled={!enrollDevice}>
-                        <option value="">Select Employee</option>
-                        {employees.filter(e => !enrollBranch || e.branch_id === Number(enrollBranch)).map(emp => (
-                          <option key={emp.id} value={emp.id}>{emp.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <button
-                      onClick={handleStartEnrollment}
-                      disabled={enrolling || !enrollDevice || !enrollEmployeeId}
-                      className="btn-primary w-full justify-center gap-2 py-2.5 mt-2"
-                    >
-                      {enrolling ? (
-                        <><FiRefreshCw className="animate-spin" size={16} /> Enrolling...</>
-                      ) : (
-                        <><FiPlus size={16} /> Start Enrollment</>
-                      )}
-                    </button>
-                    {enrolling && (
-                      <div className="mt-3">
-                        <div className="flex justify-between text-xs text-slate-500 mb-1">
-                          <span>{enrollmentStep}</span>
-                          <span>{enrollmentProgress}%</span>
-                        </div>
-                        <div className="w-full bg-slate-200 rounded-full h-2">
-                          <div
-                            className="bg-indigo-600 h-2 rounded-full transition-all duration-500"
-                            style={{ width: `${enrollmentProgress}%` }}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <h4 className="text-sm font-semibold text-slate-700">Enrolled Fingers</h4>
-                    <button onClick={fetchEnrolledFingers} className="text-xs text-indigo-600 hover:text-indigo-800 flex items-center gap-1" disabled={loadingEnrolled}>
-                      <FiRefreshCw size={12} className={loadingEnrolled ? 'animate-spin' : ''} /> Refresh
-                    </button>
-                  </div>
-                  {enrollEmployeeId ? (
-                    enrolledFingers.length > 0 ? (
-                      <ul className="space-y-2 text-sm max-h-48 overflow-y-auto custom-scrollbar">
-                        {enrolledFingers.map((f: any, idx: number) => (
-                          <li key={idx} className="flex items-center justify-between border-b border-slate-100 pb-1">
-                            <span className="flex items-center gap-2">
-                              <FiCheckCircle className="text-emerald-500" size={14} />
-                              Finger #{f.fingerId || idx + 1}
-                            </span>
-                            {f.enrolledAt && <span className="text-xs text-slate-400">{new Date(f.enrolledAt).toLocaleDateString()}</span>}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="text-sm text-slate-400 py-4">{loadingEnrolled ? <SkeletonBox className="h-4 w-32" /> : 'No fingers enrolled.'}</p>
-                    )
-                  ) : (
-                    <p className="text-sm text-slate-400 py-4">Select an employee to view enrolled fingers.</p>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
         </>
       )}
 
@@ -1552,42 +1010,6 @@ export function AttendancePage() {
             </div>
             <div className="mt-4 flex justify-end">
               <button onClick={() => setShowTimeView(false)} className="btn btn-secondary">Close</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Add / Edit Device Modal */}
-      {showDeviceModal && (editingDevice ? canUpdateDevice : canRegisterDevice) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-bold">{editingDevice ? 'Edit Device' : 'Register New ESP32 Device'}</h3>
-              <button onClick={() => setShowDeviceModal(false)} className="p-1 hover:bg-slate-100 rounded-full"><FiX size={24} /></button>
-            </div>
-            <div className="space-y-3 text-sm">
-              <div>
-                <label className="text-xs text-slate-500">Device UID *</label>
-                <input type="text" value={deviceForm.device_uid} onChange={e => setDeviceForm({ ...deviceForm, device_uid: e.target.value })} className="input-field w-full" />
-              </div>
-              <div>
-                <label className="text-xs text-slate-500">Name *</label>
-                <input type="text" value={deviceForm.name} onChange={e => setDeviceForm({ ...deviceForm, name: e.target.value })} className="input-field w-full" />
-              </div>
-              <div>
-                <label className="text-xs text-slate-500">Firmware Version</label>
-                <input type="text" value={deviceForm.firmware_version} onChange={e => setDeviceForm({ ...deviceForm, firmware_version: e.target.value })} className="input-field w-full" />
-              </div>
-              <div>
-                <label className="text-xs text-slate-500">IP Address</label>
-                <input type="text" value={deviceForm.ip_address} onChange={e => setDeviceForm({ ...deviceForm, ip_address: e.target.value })} className="input-field w-full" />
-              </div>
-            </div>
-            <div className="mt-6 flex justify-end gap-2">
-              <button onClick={() => setShowDeviceModal(false)} className="btn btn-secondary">Cancel</button>
-              <button onClick={handleSaveDevice} disabled={savingDevice} className="btn btn-primary">
-                {savingDevice ? 'Saving...' : 'Save'}
-              </button>
             </div>
           </div>
         </div>

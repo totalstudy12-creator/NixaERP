@@ -6,16 +6,32 @@ use Pdo\Mysql;
 // Determine default connection, but fall back to sqlite if mysql is configured
 // but unreachable. This makes local development more robust if MySQL isn't running.
 $defaultConnection = env('DB_CONNECTION', 'sqlite');
-if ($defaultConnection === 'mysql') {
+if (in_array($defaultConnection, ['mysql', 'mariadb'], true) && empty(env('DB_URL'))) {
     try {
-        $host = env('DB_HOST', '127.0.0.1');
-        $port = env('DB_PORT', '3306');
-        $user = env('DB_USERNAME', 'root');
-        $pass = env('DB_PASSWORD', '');
-        $dsn = "mysql:host={$host};port={$port}";
-        // Small timeout to avoid long delays
+        $host = (string) env('DB_HOST', '127.0.0.1');
+        $port = (string) env('DB_PORT', '3306');
+        $database = (string) env('DB_DATABASE', 'laravel');
+        $socket = (string) env('DB_SOCKET', '');
+        $user = (string) env('DB_USERNAME', 'root');
+        $pass = (string) env('DB_PASSWORD', '');
+
+        if ($socket === '') {
+            $isLocalHost = in_array(strtolower($host), ['127.0.0.1', 'localhost', '::1'], true);
+            $probeTimeout = max(0.05, (float) env('DB_PROBE_TIMEOUT', $isLocalHost ? 0.15 : 1.0));
+            $probeHost = str_contains($host, ':') && !str_starts_with($host, '[') ? "[{$host}]" : $host;
+            $probe = @stream_socket_client("tcp://{$probeHost}:{$port}", $errno, $errstr, $probeTimeout);
+            if ($probe === false) {
+                throw new RuntimeException("Database port unreachable ({$errno}): {$errstr}");
+            }
+            fclose($probe);
+            $dsn = $database !== '' ? "mysql:host={$host};port={$port};dbname={$database}" : "mysql:host={$host};port={$port}";
+        } else {
+            $dsn = $database !== '' ? "mysql:unix_socket={$socket};dbname={$database}" : "mysql:unix_socket={$socket}";
+        }
+
+        // Small timeout to avoid long delays or 60s execution timeouts
         $options = [
-            PDO::ATTR_TIMEOUT => 1,
+            PDO::ATTR_TIMEOUT => max(1, (int) env('DB_CONNECT_TIMEOUT', 2)),
         ];
         new PDO($dsn, $user, $pass, $options);
     } catch (Throwable $e) {
@@ -58,7 +74,7 @@ return [
             'database' => env('DB_CONNECTION') === 'sqlite' ? env('DB_DATABASE', database_path('database.sqlite')) : database_path('database.sqlite'),
             'prefix' => '',
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
-            'busy_timeout' => null,
+            'busy_timeout' => (int) env('DB_SQLITE_BUSY_TIMEOUT', 5000),
             'journal_mode' => null,
             'synchronous' => null,
             'transaction_mode' => 'DEFERRED',
@@ -79,9 +95,11 @@ return [
             'prefix_indexes' => true,
             'strict' => true,
             'engine' => null,
-            'options' => extension_loaded('pdo_mysql') ? array_filter([
+            'options' => extension_loaded('pdo_mysql') ? ([
+                PDO::ATTR_TIMEOUT => max(1, (int) env('DB_CONNECT_TIMEOUT', 3)),
+            ] + array_filter([
                 (PHP_VERSION_ID >= 80500 ? Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
-            ]) : [],
+            ])) : [],
         ],
 
         'mariadb' => [
@@ -99,9 +117,11 @@ return [
             'prefix_indexes' => true,
             'strict' => true,
             'engine' => null,
-            'options' => extension_loaded('pdo_mysql') ? array_filter([
+            'options' => extension_loaded('pdo_mysql') ? ([
+                PDO::ATTR_TIMEOUT => max(1, (int) env('DB_CONNECT_TIMEOUT', 3)),
+            ] + array_filter([
                 (PHP_VERSION_ID >= 80500 ? Mysql::ATTR_SSL_CA : PDO::MYSQL_ATTR_SSL_CA) => env('MYSQL_ATTR_SSL_CA'),
-            ]) : [],
+            ])) : [],
         ],
 
         'pgsql' => [

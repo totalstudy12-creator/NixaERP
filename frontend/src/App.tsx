@@ -311,12 +311,12 @@ const protectedRoutes: ProtectedRouteDef[] = [
   {
     path: 'hr/biometric-devices',
     element: <BiometricDevicesPage />,
-    permissions: ['biometric.devices.view', 'view attendance'],
+    permissions: ['biometric.devices.view', 'view biometric devices', 'biometric.devices.manage', 'manage biometric devices'],
   },
   {
     path: 'biometric-devices',
     element: <BiometricDevicesPage />,
-    permissions: ['biometric.devices.view', 'view attendance'],
+    permissions: ['biometric.devices.view', 'view biometric devices', 'biometric.devices.manage', 'manage biometric devices'],
   },
   {
     path: 'payroll',

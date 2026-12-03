@@ -78,7 +78,7 @@ class AttendanceController extends Controller
         );
 
         $today = now()->toDateString();
-        $query = Attendance::where('date', $today);
+        $query = Attendance::whereDate('date', $today);
 
         if ($scopedCompanyId !== null || $scopedBranchId !== null) {
             $query->whereHas('employee', function ($q) use ($scopedCompanyId, $scopedBranchId) {
@@ -97,12 +97,14 @@ class AttendanceController extends Controller
         $absent = $all->where('status', 'absent')->count();
         $late = $all->where('status', 'late')->count();
         $onLeave = $all->whereIn('status', ['leave', 'paid_leave'])->count();
+        $halfDay = $all->where('status', 'half_day')->count();
 
         return response()->json([
             'present' => $present,
             'absent' => $absent,
             'late' => $late,
             'on_leave' => $onLeave,
+            'half_day' => $halfDay,
         ]);
     }
 
@@ -116,7 +118,7 @@ class AttendanceController extends Controller
 
         $today = now()->toDateString();
 
-        $query = Attendance::with('employee')->where('date', $today);
+        $query = Attendance::with('employee')->whereDate('date', $today);
 
         if ($scopedCompanyId !== null || $scopedBranchId !== null) {
             $query->whereHas('employee', function ($q) use ($scopedCompanyId, $scopedBranchId) {
@@ -136,18 +138,17 @@ class AttendanceController extends Controller
                 // Calculate working hours if check-in and check-out exist
                 $workingHours = null;
                 if ($attendance->check_in && $attendance->check_out) {
-                    try {
-                        $checkIn = Carbon::createFromFormat('H:i', $attendance->check_in);
-                        $checkOut = Carbon::createFromFormat('H:i', $attendance->check_out);
-                        if ($checkOut->lt($checkIn)) {
-                            // Handles overnight shifts
-                            $checkOut->addDay();
-                        }
-                        $diff = $checkIn->diff($checkOut);
-                        $workingHours = sprintf('%02d:%02d', $diff->h, $diff->i);
-                    } catch (\Exception $e) {
-                        $workingHours = null; // invalid format
-                    }
+                    $shiftDate = $attendance->date instanceof Carbon
+                        ? $attendance->date->format('Y-m-d')
+                        : Carbon::today()->toDateString();
+                    $workedMinutes = \App\Services\AttendancePolicyService::calculateDurationMinutes(
+                        $shiftDate,
+                        $attendance->check_in,
+                        $attendance->check_out
+                    );
+                    $workingHours = $workedMinutes !== null
+                        ? \App\Services\AttendancePolicyService::formatDurationHHMM($workedMinutes)
+                        : null;
                 }
 
                 return [
@@ -180,8 +181,8 @@ class AttendanceController extends Controller
                     'late', 'on_time', 'half_day', 'holiday', 'time_off'
                 ])
             ],
-            'check_in'    => 'nullable|date_format:H:i',
-            'check_out'   => 'nullable|date_format:H:i',
+            'check_in'    => ['nullable', 'regex:/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
+            'check_out'   => ['nullable', 'regex:/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
             'shift'       => 'nullable|string|max:100',
             'overtime'    => 'nullable|integer|min:0',
             'notes'       => 'nullable|string|max:1000',
@@ -227,8 +228,8 @@ class AttendanceController extends Controller
                     'late', 'on_time', 'half_day', 'holiday', 'time_off'
                 ])
             ],
-            'check_in'    => 'nullable|date_format:H:i',
-            'check_out'   => 'nullable|date_format:H:i',
+            'check_in'    => ['nullable', 'regex:/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
+            'check_out'   => ['nullable', 'regex:/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/'],
             'shift'       => 'nullable|string|max:100',
             'overtime'    => 'nullable|integer|min:0',
             'notes'       => 'nullable|string|max:1000',

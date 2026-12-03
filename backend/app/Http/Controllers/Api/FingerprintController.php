@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Employee;
 use App\Models\FingerprintTemplate;
+use App\Services\TenantContext;
 use Illuminate\Http\Request;
 
 class FingerprintController extends Controller
@@ -16,6 +18,9 @@ class FingerprintController extends Controller
             'template_data' => 'required|string',
             'quality_score' => 'required|integer|min:0|max:100',
         ]);
+
+        $employee = Employee::findOrFail($validated['employee_id']);
+        TenantContext::authorize($employee);
 
         $template = FingerprintTemplate::updateOrCreate(
             [
@@ -35,9 +40,13 @@ class FingerprintController extends Controller
     public function downloadAll(Request $request)
     {
         $validated = $request->validate(['branch_id' => 'required|exists:branches,id']);
+        [$scopedCompanyId, $scopedBranchId] = TenantContext::resolveScope(null, (int) $validated['branch_id']);
 
-        $templates = FingerprintTemplate::whereHas('employee', function ($query) use ($validated) {
-            $query->where('branch_id', $validated['branch_id']);
+        $templates = FingerprintTemplate::whereHas('employee', function ($query) use ($validated, $scopedCompanyId, $scopedBranchId) {
+            $query->where('branch_id', $scopedBranchId ?? $validated['branch_id']);
+            if ($scopedCompanyId !== null) {
+                $query->where('company_id', $scopedCompanyId);
+            }
         })->get(['employee_id', 'finger_index', 'template_data']);
 
         return response()->json($templates);
@@ -45,7 +54,11 @@ class FingerprintController extends Controller
 
     public function destroy($id)
     {
-        FingerprintTemplate::destroy($id);
+        $template = FingerprintTemplate::with('employee')->findOrFail($id);
+        if ($template->employee) {
+            TenantContext::authorize($template->employee);
+        }
+        $template->delete();
         return response()->json(['message' => 'Template deleted']);
     }
 }
